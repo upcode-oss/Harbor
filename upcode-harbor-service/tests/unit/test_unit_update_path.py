@@ -73,6 +73,34 @@ def test_release_manifest_must_match_requested_version(tmp_path):
         updater._find_release_root(tmp_path, "2.0.0")
 
 
+def test_updated_release_is_readable_with_private_archive_and_build_modes(tmp_path):
+    updater = _load_updater()
+    release = tmp_path / "release"
+    frontend = release / "upcode-harbor"
+    frontend.mkdir(parents=True, mode=0o700)
+    package = frontend / "package.json"
+    package.write_text("{}")
+    package.chmod(0o600)
+    executable = frontend / "launcher"
+    executable.write_text("#!/bin/sh\n")
+    executable.chmod(0o700)
+    external = tmp_path / "outside-release"
+    external.write_text("private")
+    external.chmod(0o600)
+    link = frontend / "external-link"
+    link.symlink_to(external)
+
+    with patch.object(updater.os, "chown") as chown:
+        updater._secure_release_permissions(release)
+
+    assert release.stat().st_mode & 0o7777 == 0o755
+    assert frontend.stat().st_mode & 0o7777 == 0o755
+    assert package.stat().st_mode & 0o7777 == 0o644
+    assert executable.stat().st_mode & 0o7777 == 0o755
+    assert external.stat().st_mode & 0o7777 == 0o600
+    chown.assert_any_call(link, 0, 0, follow_symlinks=False)
+
+
 class _Context:
     checkpoint = {"stage": "external-update-started"}
 

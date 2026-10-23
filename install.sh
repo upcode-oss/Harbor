@@ -660,14 +660,26 @@ step_copy_release() {
     -C "$SCRIPT_DIR" -cf - . | tar -C "$RELEASE_STAGING" -xf -
 }
 
+secure_release_permissions() {
+  local release=$1
+  # Source checkouts and build tools may create private files under umask 077.
+  # Both service identities need to read the root-owned release, including its
+  # executable entry points. Do not follow venv or dependency symlinks.
+  chown -hR root:root "$release"
+  find "$release" -type d -exec chmod 0755 {} +
+  find "$release" -type f -exec chmod u=rwX,go=rX {} +
+}
+
+step_repair_release_permissions() {
+  secure_release_permissions "$RELEASE_DIR"
+}
+
 step_build_release() {
   printf 'NEXT_PUBLIC_API_BASE_URL=\nNEXT_PUBLIC_WS_BASE_URL=\n' >"$RELEASE_STAGING/upcode-harbor/.env.local"
   (cd "$RELEASE_STAGING/upcode-harbor" && /usr/bin/npm ci && /usr/bin/npm run build)
   (cd "$RELEASE_STAGING/upcode-harbor-service" && python3 -m venv venv && venv/bin/pip install --no-deps -r requirements.lock)
   (cd "$RELEASE_STAGING/upcode-harbor-cli" && python3 -m venv venv && venv/bin/pip install --no-deps -r requirements.lock)
-  chown -R root:root "$RELEASE_STAGING"
-  find "$RELEASE_STAGING" -type d -exec chmod u=rwx,go=rx {} +
-  find "$RELEASE_STAGING" -type f -perm /022 -exec chmod go-w {} +
+  secure_release_permissions "$RELEASE_STAGING"
   mv -- "$RELEASE_STAGING" "$RELEASE_DIR"
   ln -s "$RELEASE_DIR" "$APP_ROOT/.current.$$"
   mv -Tf -- "$APP_ROOT/.current.$$" "$APP_ROOT/current"
@@ -822,7 +834,8 @@ export DEBIAN_FRONTEND=noninteractive
 : >"$LOG_FILE"
 printf 'Upcode Harbor installer log: %s\n' "$LOG_FILE"
 if [[ $RESUME_INSTALLATION == 1 ]]; then
-  TOTAL_STEPS=7
+  TOTAL_STEPS=8
+  run_step 'Repair release ownership and read permissions' step_repair_release_permissions
   run_step 'Configure mutable state and update trust' step_configure_mutable_state
   run_step 'Install the privileged helper boundary' step_install_privilege_boundary
   run_step 'Install separate systemd units and probes' step_install_systemd_units

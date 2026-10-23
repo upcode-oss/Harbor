@@ -92,12 +92,19 @@ unprivileged PAM implementation; reinstall the current release so the
 root-owned PAM broker and its `pamtester` dependency are deployed.
 
 If a run was interrupted after the immutable release was created, rebuild its
-configuration and finish the remaining initialization without reinstalling
-packages or overwriting the release:
+configuration, repair release ownership and read permissions, and finish the
+remaining initialization without reinstalling packages or overwriting the release:
 
 ```bash
 sudo ./install.sh --resume
 ```
+
+Run this command from an updated source checkout if the frontend failed to start
+with `EACCES` while opening the release's `package.json`. Releases are root-owned
+with directories and executable files set to `0755`, and other regular files set
+to `0644`, so both service accounts can read them even when the checkout or build
+used `umask 077`. Secrets and mutable state remain in their separate private
+directories under `/etc/upcode-harbor` and `/var/lib/upcode-harbor`.
 
 The installer stops at the first failed command and prints the end of its log.
 The complete output is available in `/tmp/upcode-harbor-install.log`. If the

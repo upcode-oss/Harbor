@@ -279,6 +279,21 @@ def _build_release(root: Path) -> None:
         _run([str(cli / "venv/bin/pip"), "install", "--no-deps", "-r", "requirements.lock"], cwd=cli)
 
 
+def _secure_release_permissions(release: Path) -> None:
+    """Make a root-owned release readable by both unprivileged service users."""
+
+    for root, directories, files in os.walk(release):
+        os.chown(root, 0, 0)
+        os.chmod(root, 0o755)
+        for name in directories + files:
+            path = Path(root) / name
+            os.chown(path, 0, 0, follow_symlinks=False)
+            if path.is_symlink():
+                continue
+            mode = 0o755 if path.is_dir() or path.stat().st_mode & 0o111 else 0o644
+            os.chmod(path, mode)
+
+
 def _backup_configuration(version: str) -> Path:
     BACKUP_ROOT.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -452,17 +467,7 @@ def apply(version: str) -> int:
             shutil.rmtree(staging)
         else:
             os.replace(staging, release)
-        for root, directories, files in os.walk(release):
-            os.chown(root, 0, 0)
-            os.chmod(root, os.stat(root).st_mode & 0o755)
-            for name in directories:
-                path = Path(root) / name
-                os.chown(path, 0, 0)
-                os.chmod(path, os.stat(path).st_mode & 0o755)
-            for name in files:
-                path = Path(root) / name
-                os.chown(path, 0, 0)
-                os.chmod(path, os.stat(path).st_mode & 0o755 & ~0o022)
+        _secure_release_permissions(release)
         _switch_current(release)
         switched = True
         _state(version, "checking", release=str(release), backup=str(backup), exit_code=None)

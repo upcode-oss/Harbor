@@ -176,7 +176,8 @@ def test_installer_can_safely_resume_after_release_creation():
     assert '[[ -L $APP_ROOT/current ]]' in installer
     assert 'RELEASE_DIR=$(readlink -f "$APP_ROOT/current")' in installer
     assert '[[ ${RELEASE_DIR%/*} == "$APP_ROOT/releases"' in installer
-    assert "TOTAL_STEPS=7" in installer
+    assert "TOTAL_STEPS=8" in installer
+    assert "run_step 'Repair release ownership and read permissions'" in installer
     assert "run_step 'Configure mutable state and update trust'" in installer
     assert "run_step 'Configure the local HTTPS reverse proxy'" in installer
     assert "run_step 'Generate application, session, and cluster keys'" in installer
@@ -263,6 +264,55 @@ def _installer_function(name):
     match = re.search(rf"^{name}\(\) \{{\n.*?^\}}", installer, re.M | re.S)
     assert match, name
     return match.group(0)
+
+
+def test_release_build_and_resume_make_private_files_readable_to_services(tmp_path):
+    for operation in ("build", "resume"):
+        app = tmp_path / operation
+        release = app / "releases/test"
+        source = app / "releases/.staging" if operation == "build" else release
+        for component in ("upcode-harbor", "upcode-harbor-service", "upcode-harbor-cli"):
+            (source / component).mkdir(parents=True, mode=0o700)
+        package = source / "upcode-harbor/package.json"
+        package.write_text("{}")
+        package.chmod(0o600)
+        launcher = source / "upcode-harbor/launcher"
+        launcher.write_text("#!/bin/sh\n")
+        launcher.chmod(0o700)
+        external = app / "outside-release"
+        external.write_text("private")
+        external.chmod(0o600)
+        (source / "external-link").symlink_to(external)
+        script = '''set -euo pipefail
+APP_ROOT=$1
+RELEASE_STAGING=$APP_ROOT/releases/.staging
+RELEASE_DIR=$APP_ROOT/releases/test
+umask 077
+chown() { :; }
+npm() {
+  mkdir -p .next
+  printf 'test-build' > .next/BUILD_ID
+}
+python3() {
+  mkdir -p venv/bin
+  printf '#!/bin/sh\\nexit 0\\n' > venv/bin/pip
+  chmod 0700 venv/bin/pip
+}
+'''
+        for name in ("secure_release_permissions", "step_build_release", "step_repair_release_permissions"):
+            script += _installer_function(name).replace("/usr/bin/npm", "npm") + "\n"
+        script += "step_build_release\n" if operation == "build" else "step_repair_release_permissions\n"
+        subprocess.run(["bash", "-c", script, "installer-test", str(app)], check=True)
+        assert (release / "upcode-harbor/package.json").stat().st_mode & 0o7777 == 0o644
+        assert (release / "upcode-harbor/launcher").stat().st_mode & 0o7777 == 0o755
+        assert external.stat().st_mode & 0o7777 == 0o600
+        for directory in (release, release / "upcode-harbor"):
+            assert directory.stat().st_mode & 0o7777 == 0o755
+        if operation == "build":
+            assert (app / "current").resolve() == release
+            for relative in ("upcode-harbor/.env.local", "upcode-harbor/.next/BUILD_ID"):
+                assert (release / relative).stat().st_mode & 0o7777 == 0o644
+            assert (release / "upcode-harbor-service/venv/bin/pip").stat().st_mode & 0o7777 == 0o755
 
 
 def test_installer_stops_at_the_first_failed_command_in_a_step(tmp_path):
