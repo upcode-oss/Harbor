@@ -166,14 +166,14 @@ select_optional_components() {
 primary_server_ip() {
   local address
   address=$(ip -4 route get 1.1.1.1 2>/dev/null \
-    | awk '{for (index = 1; index <= NF; index++) if ($index == "src") {print $(index + 1); exit}}' \
+    | awk '{for (field = 1; field <= NF; field++) if ($field == "src") {print $(field + 1); exit}}' \
     || true)
   if [[ $address =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ && $address != 127.* ]]; then
     printf '%s\n' "$address"
     return
   fi
   hostname -I 2>/dev/null \
-    | awk '{for (index = 1; index <= NF; index++) if ($index ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && $index !~ /^127\./) {print $index; exit}}' \
+    | awk '{for (field = 1; field <= NF; field++) if ($field ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && $field !~ /^127\./) {print $field; exit}}' \
     || true
 }
 
@@ -403,15 +403,25 @@ trap cleanup EXIT
 run_step() {
   local title=$1
   local function_name=$2
+  local status
   CURRENT_STEP=$((CURRENT_STEP + 1))
   printf '[%02d/%02d] %s\n' "$CURRENT_STEP" "$TOTAL_STEPS" "$title"
-  if "$function_name" >>"$LOG_FILE" 2>&1; then
+  # Calling the function in an if/|| condition disables errexit throughout it.
+  # Collect its status separately while the step itself runs with errexit on.
+  set +e
+  (
+    set -e
+    "$function_name"
+  ) >>"$LOG_FILE" 2>&1
+  status=$?
+  set -e
+  if ((status == 0)); then
     printf '    OK\n'
   else
     tail -n 60 "$LOG_FILE" >"$LAST_STEP_LOG" || true
     printf '    FAILED\n' >&2
     sed 's/^/      /' "$LAST_STEP_LOG" | tail -n 20 >&2
-    exit 1
+    exit "$status"
   fi
 }
 
@@ -808,6 +818,7 @@ step_start_and_verify() {
   /usr/local/libexec/upcode-harbor-post-install-smoke
 }
 
+export DEBIAN_FRONTEND=noninteractive
 : >"$LOG_FILE"
 printf 'Upcode Harbor installer log: %s\n' "$LOG_FILE"
 if [[ $RESUME_INSTALLATION == 1 ]]; then

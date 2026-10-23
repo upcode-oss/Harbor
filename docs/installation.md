@@ -61,6 +61,8 @@ and API remain bound to `127.0.0.1` on ports `9200` and `9500`. Configure an
 HTTPS proxy on the same host: route `/` to the frontend, and `/api/` and `/ws/`
 to the API with those prefixes stripped. Forward WebSocket upgrade headers.
 See `deploy/nginx/upcode-harbor.conf` for the complete routing template.
+The post-install smoke test checks the local API and frontend in this mode;
+the local HTTPS proxy check runs only when nginx was selected.
 
 `--resume` remembers this choice; `--resume --skip-nginx` also skips a previously
 failed nginx step. Use `--with-nginx` to override the recorded choice when nginx
@@ -96,6 +98,11 @@ packages or overwriting the release:
 ```bash
 sudo ./install.sh --resume
 ```
+
+The installer stops at the first failed command and prints the end of its log.
+The complete output is available in `/tmp/upcode-harbor-install.log`. If the
+failure occurred before the release was created, fix the reported problem and
+rerun the original installation command; `--resume` requires an existing release.
 
 The installer generates all node-local key material automatically: the nginx
 TLS certificate and private key (unless `--skip-nginx` is selected), the application encryption key, the session

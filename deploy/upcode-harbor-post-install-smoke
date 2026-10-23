@@ -13,6 +13,11 @@ check() {
 }
 has_group() { id -nG upcode-harbor | tr ' ' '\n' | grep -Fxq "$1"; }
 
+if [[ -r $profile_file ]]; then
+  # shellcheck source=/dev/null
+  . "$profile_file"
+fi
+
 check 'backend service account exists' id upcode-harbor
 check 'frontend service account exists' id upcode-harbor-web
 check 'current release is an atomic symlink' test -L /opt/upcode-harbor/current
@@ -41,12 +46,12 @@ check 'worker unit is active' systemctl is-active --quiet upcode-harbor-worker.s
 check 'frontend unit is active' systemctl is-active --quiet upcode-harbor-web.service
 check 'health timer is active' systemctl is-active --quiet upcode-harbor-health.timer
 check 'API and frontend are ready' /usr/local/libexec/upcode-harbor-health-check all
-check 'HTTPS reverse proxy is ready' curl -kfsS https://127.0.0.1/
+if [[ ${SKIP_NGINX:-0} == 0 ]]; then
+  check 'HTTPS reverse proxy is ready' curl -kfsS https://127.0.0.1/
+fi
 check 'noVNC assets are present' test -f /opt/upcode-harbor/current/upcode-harbor/public/novnc/vnc.html
 
 if [[ -r $profile_file ]]; then
-  # shellcheck source=/dev/null
-  . "$profile_file"
   if [[ ${WITH_DOCKER:-0} == 1 ]]; then
     check 'Docker CLI is installed' command -v docker
     check 'Docker service is active' systemctl is-active --quiet docker.service

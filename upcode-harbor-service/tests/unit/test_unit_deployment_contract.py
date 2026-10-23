@@ -265,6 +265,99 @@ def _installer_function(name):
     return match.group(0)
 
 
+def test_installer_stops_at_the_first_failed_command_in_a_step(tmp_path):
+    for index, command in enumerate((
+        "failed_dependency", "(failed_dependency)", "printf input | failed_dependency",
+    )):
+        directory = tmp_path / str(index)
+        directory.mkdir()
+        script = '''set -euo pipefail
+LOG_FILE=$1/install.log
+LAST_STEP_LOG=$1/last.log
+PUBLISHED=$1/published
+CURRENT_STEP=0
+TOTAL_STEPS=1
+failed_dependency() { echo 'dependency installation failed' >&2; return 37; }
+'''
+        script += _installer_function("run_step") + "\n"
+        script += "build_release() {\n" + command + '\n: > "$PUBLISHED"\n}\n'
+        script += "run_step 'Build release' build_release\necho 'installation continued'\n"
+        result = subprocess.run(
+            ["bash", "-c", script, "installer-test", str(directory)],
+            capture_output=True, text=True,
+        )
+        assert result.returncode == 37
+        assert not (directory / "published").exists()
+        assert "FAILED" in result.stderr
+        assert "dependency installation failed" in result.stderr
+        assert "OK" not in result.stdout
+        assert "installation continued" not in result.stdout
+
+
+def test_installer_continues_after_a_successful_step(tmp_path):
+    script = '''set -euo pipefail
+LOG_FILE=$1/install.log
+LAST_STEP_LOG=$1/last.log
+CURRENT_STEP=0
+TOTAL_STEPS=1
+build_release() { printf 'release built\\n'; }
+'''
+    script += _installer_function("run_step") + "\n"
+    script += "run_step 'Build release' build_release\necho 'installation continued'\n"
+    result = subprocess.run(
+        ["bash", "-c", script, "installer-test", str(tmp_path)],
+        capture_output=True, text=True, check=True,
+    )
+    assert "OK" in result.stdout
+    assert "installation continued" in result.stdout
+    assert "release built" in (tmp_path / "install.log").read_text()
+
+
+def test_installer_detects_the_server_ip_with_a_hostname_fallback():
+    for route, addresses, expected in (
+        ("1.1.1.1 dev eth0 src 192.0.2.10 uid 0", "198.51.100.5", "192.0.2.10"),
+        ("", "127.0.0.1 2001:db8::1 198.51.100.5 192.0.2.10", "198.51.100.5"),
+        ("", "127.0.0.1 ::1", ""),
+    ):
+        script = '''set -euo pipefail
+route=$1
+addresses=$2
+ip() { printf '%s\\n' "$route"; }
+hostname() { printf '%s\\n' "$addresses"; }
+'''
+        script += _installer_function("primary_server_ip") + "\nprimary_server_ip\n"
+        result = subprocess.run(
+            ["bash", "-c", script, "installer-test", route, addresses],
+            capture_output=True, text=True, check=True,
+        )
+        assert result.stdout.strip() == expected
+        assert not result.stderr
+
+
+def test_post_install_smoke_respects_the_recorded_nginx_selection(tmp_path):
+    smoke = (ROOT / "deploy/upcode-harbor-post-install-smoke").read_text()
+    # Stub host audits while executing the complete profile/check selection flow.
+    smoke = re.sub(
+        r"^check\(\) \{\n.*?^\}",
+        lambda _: 'check() { printf "CHECK: %s\\n" "$1"; }',
+        smoke, flags=re.M | re.S,
+    ).replace("profile_file=/var/lib/upcode-harbor/install-profile", "profile_file=$1")
+    stubs = '''find() { :; }
+stat() { echo root:root; }
+readlink() { echo /test-release; }
+'''
+    for skip in (None, 0, 1):
+        profile = tmp_path / f"profile-{skip}"
+        if skip is not None:
+            profile.write_text(f"SKIP_NGINX={skip}\n")
+        result = subprocess.run(
+            ["bash", "-c", stubs + smoke, "smoke-test", str(profile)],
+            capture_output=True, text=True, check=True,
+        )
+        assert "CHECK: API and frontend are ready" in result.stdout
+        assert ("CHECK: HTTPS reverse proxy is ready" in result.stdout) == (skip != 1)
+
+
 def test_skip_nginx_does_not_run_proxy_or_certificate_commands():
     script = "set -eu\nSKIP_NGINX=1\nRELEASE_DIR=/test-release\n"
     for command in ("install", "openssl", "chown", "chmod", "rm", "ln", "nginx", "systemctl"):
