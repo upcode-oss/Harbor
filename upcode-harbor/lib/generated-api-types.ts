@@ -82,6 +82,18 @@ export interface SSHKeyTestRequest {
   passphrase?: string | null
 }
 
+export interface SSHHostRequest {
+  host: string
+  port?: number
+}
+
+export interface SSHHostTrustRequest {
+  host: string
+  port?: number
+  key_type: string
+  public_key: string
+}
+
 export interface AppInstallRequest {
   custom_name?: string | null
   environment?: Record<string, string>

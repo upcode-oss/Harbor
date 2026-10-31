@@ -32,6 +32,19 @@ DEFAULT_CONFIG = {
     "banner_file": None,
 }
 
+ASSET_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-store",
+}
+
+
+async def _read_image_upload(file: UploadFile) -> bytes:
+    content = await file.read(5 * 1024 * 1024 + 1)
+    if len(content) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Image exceeds the 5 MB limit")
+    return content
+
 
 def _ensure_dir():
     ensure_config_directory(CUSTOMIZATION_DIR)
@@ -115,6 +128,7 @@ async def upload_logo(file: UploadFile = File(...)):
         if not ext:
             raise HTTPException(status_code=400, detail="Unsupported image type")
 
+    content = await _read_image_upload(file)
     # Remove old logo files with any extension
     for old_ext in [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"]:
         old = os.path.join(CUSTOMIZATION_DIR, f"logo{old_ext}")
@@ -122,7 +136,7 @@ async def upload_logo(file: UploadFile = File(...)):
             os.remove(old)
 
     dest = os.path.join(CUSTOMIZATION_DIR, f"logo{ext}")
-    secure_write_bytes(dest, await file.read())
+    secure_write_bytes(dest, content)
 
     return {"detail": "Logo uploaded", "filename": f"logo{ext}"}
 
@@ -157,13 +171,14 @@ async def upload_banner(file: UploadFile = File(...)):
         if not ext:
             raise HTTPException(status_code=400, detail="Unsupported image type")
 
+    content = await _read_image_upload(file)
     for old_ext in [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"]:
         old = os.path.join(CUSTOMIZATION_DIR, f"banner{old_ext}")
         if os.path.exists(old):
             os.remove(old)
 
     dest = os.path.join(CUSTOMIZATION_DIR, f"banner{ext}")
-    secure_write_bytes(dest, await file.read())
+    secure_write_bytes(dest, content)
 
     return {"detail": "Banner uploaded", "filename": f"banner{ext}"}
 
@@ -188,7 +203,7 @@ def serve_logo():
     path = _find_file("logo")
     if not path:
         raise HTTPException(status_code=404, detail="No custom logo uploaded")
-    return FileResponse(path)
+    return FileResponse(path, headers=ASSET_HEADERS)
 
 
 @router.get("/banner/file")
@@ -197,4 +212,4 @@ def serve_banner():
     path = _find_file("banner")
     if not path:
         raise HTTPException(status_code=404, detail="No custom banner uploaded")
-    return FileResponse(path)
+    return FileResponse(path, headers=ASSET_HEADERS)

@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from handlers.ssh_keys import ssh_key_manager
+from lib.ssh_trust import inspect_host_key, trust_host_key
 
 
 router = APIRouter(prefix="/ssh-keys")
@@ -33,6 +34,16 @@ class SSHKeyTestRequest(BaseModel):
     passphrase: Optional[str] = None
 
 
+class SSHHostRequest(BaseModel):
+    host: str = Field(min_length=1, max_length=253)
+    port: int = Field(default=22, ge=1, le=65535)
+
+
+class SSHHostTrustRequest(SSHHostRequest):
+    key_type: str = Field(min_length=1, max_length=64)
+    public_key: str = Field(min_length=1, max_length=16384)
+
+
 def _public_key_info(info: dict) -> dict:
     """Never return private key material or local private-key paths."""
     return {
@@ -45,6 +56,22 @@ def _public_key_info(info: dict) -> dict:
 @router.get("")
 def list_ssh_keys():
     return [_public_key_info(item) for item in ssh_key_manager.list_ssh_keys()]
+
+
+@router.post("/host-key")
+def inspect_ssh_host(request: SSHHostRequest):
+    try:
+        return inspect_host_key(request.host, request.port)
+    except Exception as error:
+        raise HTTPException(status_code=400, detail="Unable to read SSH host key") from error
+
+
+@router.put("/known-hosts")
+def approve_ssh_host(request: SSHHostTrustRequest):
+    try:
+        return trust_host_key(request.host, request.port, request.key_type, request.public_key)
+    except Exception as error:
+        raise HTTPException(status_code=422, detail="Invalid SSH host key") from error
 
 
 @router.post("/generate")

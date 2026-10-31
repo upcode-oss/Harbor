@@ -3,9 +3,11 @@ ISO file management utilities.
 """
 
 import os
-import shutil
-import urllib.request
 import urllib.parse
+import tempfile
+import threading
+from lib.public_download import download_public_url
+from lib.vm_paths import contained_path
 from datetime import datetime
 from typing import List
 from lib.models import ISOInfo
@@ -13,16 +15,14 @@ from lib.logger import log_iso
 
 
 ISO_DIR = os.getenv("UPCODE_HARBOR_ISO_DIR", "/var/lib/libvirt/isos")
+_download_slots = threading.BoundedSemaphore(2)
 
 
 def _safe_iso_path(name: str, iso_dir: str) -> str:
     """Return a validated path that is guaranteed to be inside iso_dir."""
-    # Strip path separators so names like '../../etc/passwd' are rejected
-    safe_name = os.path.basename(name)
-    resolved = os.path.realpath(os.path.join(iso_dir, safe_name))
-    if not resolved.startswith(os.path.realpath(iso_dir)):
-        raise Exception("Invalid ISO name")
-    return resolved
+    if os.path.basename(name) != name or "\\" in name or name in {"", ".", ".."}:
+        raise ValueError("Invalid ISO name")
+    return contained_path(iso_dir, name)
 
 
 def get_iso_dir() -> str:
@@ -93,13 +93,7 @@ def download_iso(url: str, name: str = None) -> ISOInfo:
     if not url:
         raise Exception("url required")
     
-    # Block SSRF: only allow http/https with public destinations
     parsed = urllib.parse.urlparse(url)
-    if parsed.scheme not in ("http", "https"):
-        raise Exception("Only http/https URLs are allowed")
-    hostname = parsed.hostname or ""
-    if hostname in ("localhost", "127.0.0.1", "::1") or hostname.startswith("192.168.") or hostname.startswith("10.") or hostname.startswith("172."):
-        raise Exception("Downloads from private/local addresses are not allowed")
     
     filename = name or os.path.basename(parsed.path) or "download.iso"
     if not filename.lower().endswith(".iso"):
@@ -108,19 +102,29 @@ def download_iso(url: str, name: str = None) -> ISOInfo:
     iso_dir = _get_writable_iso_dir()
     dest = _safe_iso_path(filename, iso_dir)
     
+    if not _download_slots.acquire(blocking=False):
+        raise ValueError("Too many simultaneous downloads; try again shortly")
+    temporary = None
     try:
-        with urllib.request.urlopen(url) as resp, open(dest, "wb") as out:
-            shutil.copyfileobj(resp, out)
+        descriptor, temporary = tempfile.mkstemp(prefix=".download-", dir=iso_dir)
+        with os.fdopen(descriptor, "wb") as out:
+            download_public_url(url, out)
+            out.flush()
+            os.fsync(out.fileno())
+        os.chmod(temporary, 0o640)
+        os.replace(temporary, dest)
     except Exception as e:
-        if os.path.exists(dest):
-            os.remove(dest)
-        log_iso(f"Failed to download ISO [{filename}] from [{url}]: {e}", error=True)
+        log_iso(f"Failed to download ISO [{filename}]: {e}", error=True)
         raise Exception(str(e))
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.remove(temporary)
+        _download_slots.release()
     
     stat = os.stat(dest)
     os.chmod(dest, 0o640)
     typ, version, arch = guess_iso_info(filename)
-    log_iso(f"Downloaded ISO [{filename}] from [{url}] ({round(stat.st_size / (1024**3), 1)} GB)")
+    log_iso(f"Downloaded ISO [{filename}] ({round(stat.st_size / (1024**3), 1)} GB)")
     
     return ISOInfo(
         id=0,

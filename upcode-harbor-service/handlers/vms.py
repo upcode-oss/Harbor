@@ -7,6 +7,7 @@ import json
 import subprocess
 import shutil
 import tempfile
+from urllib.parse import urlsplit
 import pwd
 import grp
 from typing import List
@@ -16,6 +17,8 @@ from lib.logger import log_vm
 from lib.machine_tags import machine_tag_key, read_machine_tags, remove_machine_tags
 from lib.secure_store import ensure_config_directory, secure_write_json
 from handlers.notifications import notify
+from lib.archive_security import safe_extract_tar
+from lib.vm_paths import validate_vm_name, validate_storage_path, contained_path, validated_iso_path
 
 import time
 
@@ -296,9 +299,9 @@ def get_vnc_info(name: str) -> dict:
         raise Exception("No VNC display configured")
     
     # Parse vnc://127.0.0.1:5900 format
-    parts = display.replace("vnc://", "").split(":")
-    host = parts[0]
-    port = int(parts[1]) if len(parts) > 1 else 5900
+    parsed = urlsplit(display)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or 5900
     
     return {"host": host, "port": port, "display": display}
 
@@ -330,19 +333,18 @@ def create_vm(name: str, cpu: int, memory: int, iso: str, disks: List, iso_dir: 
     storage_path: optional path to mounted drive for VM disks (e.g., /mnt/ssd1)
                   VM disks will be stored in {storage_path}/vms/{vm_name}/
     """
+    name = validate_vm_name(name)
+    storage_path = validate_storage_path(storage_path)
+    iso_path = validated_iso_path(iso_dir, iso)
     if shutil.which("virt-install") is None:
         raise Exception("virt-install not installed")
-
-    iso_path = os.path.join(iso_dir, iso) if iso else None
-    if iso_path and not os.path.isfile(iso_path):
-        raise Exception("iso not found")
 
     if shutil.which("qemu-img") is None:
         raise Exception("qemu-img not installed")
 
     if storage_path and os.path.isdir(storage_path):
         vms_root = os.path.join(storage_path, "vms")
-        base_dir = os.path.join(vms_root, name)
+        base_dir = contained_path(vms_root, name)
         
         ensure_parent_permissions(vms_root)
         
@@ -362,7 +364,7 @@ def create_vm(name: str, cpu: int, memory: int, iso: str, disks: List, iso_dir: 
         size = disk_cfg.get("size", 20) if isinstance(disk_cfg, dict) else getattr(disk_cfg, "size", 20)
         fmt = _validate_disk_format(disk_cfg.get("format", "qcow2") if isinstance(disk_cfg, dict) else getattr(disk_cfg, "format", "qcow2"))
         ext = _disk_extension(fmt)
-        disk_path = os.path.join(base_dir, f"{name}_{idx}{ext}")
+        disk_path = contained_path(base_dir, f"{name}_{idx}{ext}")
         disk_paths.append(disk_path)
         r = subprocess.run(["qemu-img", "create", "-f", fmt, disk_path, f"{size}G"], capture_output=True, text=True)
         if r.returncode != 0:
@@ -440,7 +442,7 @@ def create_vm(name: str, cpu: int, memory: int, iso: str, disks: List, iso_dir: 
             *disk_args,
             "--os-variant", "generic",
             *network_args,
-            "--graphics", "vnc",
+            "--graphics", "vnc,listen=127.0.0.1",
             "--hvm",
             "--noautoconsole",
         ]
@@ -503,6 +505,10 @@ def update_vm(name: str, cpu: int | None = None, memory: int | None = None,
     storage_path: optional path to mounted drive for new VM disks (e.g., /mnt/ssd1)
                   New disks will be stored in {storage_path}/vms/{vm_name}/
     """
+    name = validate_vm_name(name)
+    storage_path = validate_storage_path(storage_path)
+    if iso:
+        validated_iso_path(iso_dir, iso)
     if shutil.which("virsh") is None:
         raise Exception("virsh not installed")
     
@@ -555,7 +561,7 @@ def update_vm(name: str, cpu: int | None = None, memory: int | None = None,
         vm.autostart = autostart
     
     if iso is not None:
-        iso_path = os.path.join(iso_dir, iso)
+        iso_path = validated_iso_path(iso_dir, iso)
         if not os.path.isfile(iso_path):
             raise Exception("iso not found")
         subprocess.run([
@@ -569,7 +575,7 @@ def update_vm(name: str, cpu: int | None = None, memory: int | None = None,
     if add_disks:
         if storage_path and os.path.isdir(storage_path):
             vms_root = os.path.join(storage_path, "vms")
-            base_dir = os.path.join(vms_root, name)
+            base_dir = contained_path(vms_root, name)
             
             ensure_parent_permissions(vms_root)
             
@@ -581,8 +587,8 @@ def update_vm(name: str, cpu: int | None = None, memory: int | None = None,
             set_libvirt_permissions(base_dir)
             vm.storage_path = storage_path
         elif vm.storage_path and os.path.isdir(vm.storage_path):
-            vms_root = os.path.join(vm.storage_path, "vms")
-            base_dir = os.path.join(vms_root, name)
+            vms_root = os.path.join(validate_storage_path(vm.storage_path), "vms")
+            base_dir = contained_path(vms_root, name)
             
             ensure_parent_permissions(vms_root)
             
@@ -601,7 +607,7 @@ def update_vm(name: str, cpu: int | None = None, memory: int | None = None,
             if not size or size <= 0:
                 continue
             add_ext = _disk_extension(fmt)
-            disk_path = os.path.join(base_dir, f"{name}_{len(vm.disks) + 1}{add_ext}")
+            disk_path = contained_path(base_dir, f"{name}_{len(vm.disks) + 1}{add_ext}")
             result = subprocess.run(["qemu-img", "create", "-f", fmt, disk_path, f"{size}G"], capture_output=True, text=True)
             if result.returncode == 0:
                 set_libvirt_permissions(disk_path)
@@ -772,6 +778,9 @@ def clone_vm(source_name: str, new_name: str, storage_path: str | None = None) -
         new_name: Name for the new cloned VM
         storage_path: Optional custom storage path for the clone
     """
+    validate_vm_name(source_name)
+    new_name = validate_vm_name(new_name)
+    storage_path = validate_storage_path(storage_path)
     if shutil.which("virt-clone") is None:
         raise Exception("virt-clone is not installed. Install libvirt-clients package.")
     
@@ -791,7 +800,7 @@ def clone_vm(source_name: str, new_name: str, storage_path: str | None = None) -
     
     if storage_path:
         ensure_parent_permissions(storage_path)
-        vm_storage_dir = os.path.join(storage_path, "vms", new_name)
+        vm_storage_dir = contained_path(storage_path, "vms", new_name)
     else:
         vm_storage_dir = f"/var/lib/libvirt/images/{new_name}"
     
@@ -1312,6 +1321,8 @@ def import_vm_ova(
     Returns:
         The newly created VirtualMachine record.
     """
+    name = validate_vm_name(name)
+    storage_path = validate_storage_path(storage_path)
     for tool in ("virsh", "virt-install", "qemu-img"):
         if shutil.which(tool) is None:
             raise Exception(f"{tool} is not installed")
@@ -1331,11 +1342,7 @@ def import_vm_ova(
             import tarfile
             log_vm(f"Extracting OVA [{source_path}] → [{work_dir}]")
             with tarfile.open(source_path, "r") as tar:
-                # Security: reject paths with ".." or absolute paths
-                for member in tar.getmembers():
-                    if os.path.isabs(member.name) or ".." in member.name:
-                        raise Exception(f"Unsafe path in OVA archive: {member.name}")
-                tar.extractall(work_dir)
+                safe_extract_tar(tar, work_dir)
             # Locate .ovf inside extracted directory
             ovf_files = [f for f in os.listdir(work_dir) if f.endswith(".ovf")]
             if not ovf_files:
@@ -1368,7 +1375,7 @@ def import_vm_ova(
         # Destination directory for converted qcow2 disks
         if storage_path and os.path.isdir(storage_path):
             vms_root = os.path.join(storage_path, "vms")
-            dest_dir = os.path.join(vms_root, name)
+            dest_dir = contained_path(vms_root, name)
             ensure_parent_permissions(vms_root)
             os.makedirs(dest_dir, exist_ok=True)
             set_libvirt_permissions(dest_dir)
@@ -1446,7 +1453,7 @@ def import_vm_ova(
             *disk_args,
             "--os-variant", "generic",
             *network_args,
-            "--graphics", "vnc",
+            "--graphics", "vnc,listen=127.0.0.1",
             "--hvm",
             "--noautoconsole",
             "--import",   # Skip OS installation, boot from the first disk

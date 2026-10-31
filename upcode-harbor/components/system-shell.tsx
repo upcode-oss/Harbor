@@ -61,8 +61,8 @@ export function SystemShell() {
     // Fetch a one-time WS ticket via the normal HTTP session (cookie is sent
     // reliably on HTTP requests), then pass it as ?token= in the WS URL
     // because browsers don't include cross-origin cookies on WS upgrades.
-    fetch(apiUrl("/auth/ws-ticket"), { credentials: "include" })
-      .then(r => r.json())
+    fetch(apiUrl("/auth/ws-ticket?purpose=shell"), { credentials: "include" })
+      .then(r => { if (!r.ok) throw new Error("Shell access denied"); return r.json() })
       .then(({ ticket }) => {
         const ws = new WebSocket(wsUrl(`/system/shell`) + `?token=${encodeURIComponent(ticket)}`)
         wsRef.current = ws

@@ -6,6 +6,7 @@ No network access or filesystem required.
 """
 
 import time
+from dataclasses import replace
 import threading
 import pytest
 from unittest.mock import patch
@@ -87,8 +88,7 @@ class TestConsumeTicket:
         ticket = ws_tickets_mod.create_ticket("eve")
         # Move expiry time into the past
         with ws_tickets_mod._lock:
-            username, _ = ws_tickets_mod._tickets[ticket]
-            ws_tickets_mod._tickets[ticket] = (username, datetime.utcnow() - timedelta(seconds=1))
+            ws_tickets_mod._tickets[ticket] = replace(ws_tickets_mod._tickets[ticket], expires=datetime.utcnow() - timedelta(seconds=1))
         assert ws_tickets_mod.consume_ticket(ticket) is None
 
 
@@ -136,8 +136,7 @@ class TestPruning:
         ticket = ws_tickets_mod.create_ticket("frank")
         # Manually expire the ticket
         with ws_tickets_mod._lock:
-            username, _ = ws_tickets_mod._tickets[ticket]
-            ws_tickets_mod._tickets[ticket] = (username, datetime.utcnow() - timedelta(seconds=1))
+            ws_tickets_mod._tickets[ticket] = replace(ws_tickets_mod._tickets[ticket], expires=datetime.utcnow() - timedelta(seconds=1))
 
         # Creating a new ticket triggers _prune()
         ws_tickets_mod.create_ticket("grace")

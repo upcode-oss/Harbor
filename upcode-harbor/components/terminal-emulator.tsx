@@ -64,10 +64,10 @@ export function TerminalEmulator({ containerName, onClose }: TerminalEmulatorPro
 
     const resizeDisposable = term.onResize(sendTerminalSize)
 
-    fetch(apiUrl("/auth/ws-ticket"), { credentials: "include" })
-      .then(r => r.json())
+    fetch(apiUrl(`/auth/ws-ticket?purpose=container&resource=${encodeURIComponent(containerName)}`), { credentials: "include" })
+      .then(r => { if (!r.ok) throw new Error("Container console access denied"); return r.json() })
       .then(({ ticket }) => {
-        const ws = new WebSocket(wsUrl(`/containers/${containerName}/terminal`) + `?token=${encodeURIComponent(ticket)}`)
+        const ws = new WebSocket(wsUrl(`/containers/${encodeURIComponent(containerName)}/terminal`) + `?token=${encodeURIComponent(ticket)}`)
         wsRef.current = ws
         ws.onopen = () => {
           fitAddon.fit()

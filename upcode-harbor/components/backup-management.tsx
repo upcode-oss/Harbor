@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Progress } from "@/components/ui/progress"
 import { apiUrl, getAuthHeaders } from "@/lib/api"
 import type { BackupJobCreate, BackupServerCreate } from "@/lib/generated-api-types"
+import { SSHHostTrust } from "@/components/ssh-host-trust"
 import {
   Table,
   TableBody,
@@ -657,6 +658,7 @@ export default function BackupManagement() {
                   )}
                   {serverForm.type === 'remote' && (
                     <>
+                      <SSHHostTrust host={serverForm.host} port={serverForm.port} />
                       <div className="grid grid-cols-2 gap-4">
                         <div>
                           <Label htmlFor="host">Host</Label>
@@ -789,6 +791,7 @@ export default function BackupManagement() {
                     </TableCell>
                     <TableCell className="text-sm">
                       {server.type === 'remote' ? server.host : server.local_path}
+                      {server.type === 'remote' && server.host && <div className="mt-2"><SSHHostTrust host={server.host} port={server.port} /></div>}
                     </TableCell>
                     <TableCell className="text-sm">{server.created}</TableCell>
                     <TableCell>

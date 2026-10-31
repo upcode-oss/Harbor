@@ -18,7 +18,6 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from lib.system_utils import get_server_addresses
-from lib.vnc_proxy import ensure_proxy_running
 from lib.ws_tickets import create_ticket as _create_ws_ticket, consume_ticket as _consume_ws_ticket  # noqa: F401 – re-exported for routers
 from lib.permissions import (
     check_api_token_permission,
@@ -163,7 +162,6 @@ def initialize_security_stores() -> None:
         return
     acquire_web_process_lock()
     try:
-        ensure_proxy_running()
         enforce_config_permissions(CONFIG_ROOT)
         migrate_legacy_api_key(CONFIG_ROOT / "settings.json")
         from lib.totp import migrate_login_token_store
@@ -185,21 +183,16 @@ log_system("Upcode Harbor API starting up")
 
 # Configure CORS. For development/production, set FRONTEND_ORIGINS env to a
 # comma-separated list (e.g. "http://localhost:9200,http://127.0.0.1:9200").
-# If not set, auto-detect server addresses and additionally allow generic IP/
-# localhost origins with any port to support direct IP access reliably.
+# Without an explicit list, allow only origins belonging to this server.
 frontend_origins = os.getenv("FRONTEND_ORIGINS")
 if frontend_origins:
     allow_origins = [o.strip() for o in frontend_origins.split(",") if o.strip()]
-    allow_origin_regex = None
 else:
     allow_origins = get_server_addresses()
-    # Allow direct browser access via IPv4/localhost with arbitrary ports.
-    allow_origin_regex = r"^https?://((\d{1,3}\.){3}\d{1,3}|localhost|127\.0\.0\.1)(:\d+)?$"
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allow_origins,
-    allow_origin_regex=allow_origin_regex,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -212,6 +205,12 @@ app.add_middleware(
 @app.middleware("http")
 async def pam_auth_middleware(request: Request, call_next):
     """Authenticate signed sessions, scoped API tokens, or cluster peers."""
+    # Authorization must use the same decoded path as the ASGI router. Host
+    # headers and URL parsing must never be able to change the policy target.
+    path = request.scope["path"]
+    host = request.headers.get("host", "")
+    if not host or any(character in host for character in "/\\?#@ \t\r\n"):
+        return Response(status_code=400)
     server = request.scope.get("server") or (None, None)
     if server[1] == CLUSTER_TLS_PORT and not has_cluster_signature(request.headers):
         # The second app process exists only as an authenticated transport
@@ -222,13 +221,8 @@ async def pam_auth_middleware(request: Request, call_next):
     if request.method == "OPTIONS":
         return await call_next(request)
 
-    # WebSocket upgrades: let the handler authenticate itself — returning a
-    # plain HTTP 401 from middleware kills the connection before the handler runs.
-    if request.headers.get("upgrade", "").lower() == "websocket":
-        return await call_next(request)
-
     # Public routes are explicit method/path pairs in the authorization policy.
-    if is_public_request(request.method, request.url.path):
+    if is_public_request(request.method, path):
         return await call_next(request)
 
     if has_cluster_signature(request.headers):
@@ -237,7 +231,7 @@ async def pam_auth_middleware(request: Request, call_next):
             or server[1] != CLUSTER_TLS_PORT
         ):
             return Response(status_code=400)
-        raw_path = request.scope.get("raw_path", request.url.path.encode("ascii"))
+        raw_path = request.scope.get("raw_path", path.encode("ascii"))
         raw_target = raw_path.decode("ascii")
         query_string = request.scope.get("query_string", b"")
         if query_string:
@@ -301,14 +295,14 @@ async def pam_auth_middleware(request: Request, call_next):
     if hasattr(request.state, "api_token"):
         allowed = check_api_token_permission(
             request.state.api_token,
-            request.url.path,
+            path,
             request.method,
         )
     else:
         allowed = check_path_permission(
             _username,
             _groups,
-            request.url.path,
+            path,
             request.method,
         )
     if not allowed:

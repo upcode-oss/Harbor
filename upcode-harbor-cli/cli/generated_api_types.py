@@ -74,6 +74,16 @@ class SSHKeyTestRequest(TypedDict):
     port: NotRequired[int]
     passphrase: NotRequired[str | None]
 
+class SSHHostRequest(TypedDict):
+    host: str
+    port: NotRequired[int]
+
+class SSHHostTrustRequest(TypedDict):
+    host: str
+    port: NotRequired[int]
+    key_type: str
+    public_key: str
+
 class AppInstallRequest(TypedDict):
     custom_name: NotRequired[str | None]
     environment: NotRequired[dict[str, str]]

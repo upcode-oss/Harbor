@@ -12,44 +12,60 @@ WebSocket upgrades.  The expected flow is:
 
 import uuid
 import threading
+from dataclasses import dataclass
 from datetime import datetime, timedelta
+from lib.session_tokens import verify_session_token
 
 WS_TICKET_TTL_SECONDS = 30
 # Hard cap on live tickets across all IPs — prevents memory exhaustion
 # if the rate limiter is bypassed (e.g. via many source IPs).
 _MAX_LIVE_TICKETS = 500
 
-_tickets: dict = {}          # ticket -> (username, expiry_datetime)
+@dataclass(frozen=True)
+class Ticket:
+    username: str
+    expires: datetime
+    purpose: str
+    resource: str
+    session_token: str | None
+
+
+_tickets: dict[str, Ticket] = {}
 _lock = threading.Lock()
 
 
-def create_ticket(username: str) -> str:
+def create_ticket(username: str, *, purpose: str = "shell", resource: str = "", session_token: str | None = None) -> str:
     """Create and store a new ticket; return the ticket string."""
+    if purpose not in {"shell", "container", "vnc"} or not username:
+        raise ValueError("Invalid ticket purpose or user")
+    if purpose != "shell" and not resource:
+        raise ValueError("A console ticket requires a resource")
     ticket = str(uuid.uuid4())
     expiry = datetime.utcnow() + timedelta(seconds=WS_TICKET_TTL_SECONDS)
     with _lock:
         _prune()
         if len(_tickets) >= _MAX_LIVE_TICKETS:
             raise RuntimeError("ticket store full — try again shortly")
-        _tickets[ticket] = (username, expiry)
+        _tickets[ticket] = Ticket(username, expiry, purpose, resource, session_token)
     return ticket
 
 
-def consume_ticket(ticket: str) -> str | None:
+def consume_ticket(ticket: str, *, purpose: str = "shell", resource: str = "") -> str | None:
     """Validate and delete a ticket.  Returns username on success, None on failure."""
     with _lock:
         entry = _tickets.pop(ticket, None)
     if entry is None:
         return None
-    username, expiry = entry
-    if datetime.utcnow() > expiry:
+    if datetime.utcnow() > entry.expires or (entry.purpose, entry.resource) != (purpose, resource):
         return None
-    return username
+    if entry.session_token and verify_session_token(entry.session_token) != entry.username:
+        return None
+    return entry.username
 
 
 def _prune():
     """Remove expired tickets (call while holding _lock)."""
     now = datetime.utcnow()
-    expired = [k for k, (_, exp) in _tickets.items() if exp < now]
+    expired = [key for key, entry in _tickets.items() if entry.expires < now]
     for k in expired:
         del _tickets[k]

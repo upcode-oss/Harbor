@@ -1,65 +1,52 @@
-"""
-VNC WebSocket Proxy Manager for VM Console Access
-"""
-import subprocess
-import os
-import signal
-from typing import Optional
+"""VM-specific VNC transport through the authenticated API WebSocket."""
 
-PROXY_PID_FILE = "/tmp/upcode_harbor_vnc_proxy.pid"
-PROXY_PORT = 6080
+import asyncio
+import ipaddress
 
-def is_proxy_running() -> bool:
-    """Check if the VNC proxy is already running."""
-    if not os.path.exists(PROXY_PID_FILE):
-        return False
-    
-    try:
-        with open(PROXY_PID_FILE) as f:
-            pid = int(f.read().strip())
-        os.kill(pid, 0)
-        return True
-    except (OSError, ValueError):
-        return False
+from fastapi import WebSocket
+from starlette.websockets import WebSocketDisconnect
 
-def start_proxy() -> bool:
-    """Start the VNC WebSocket proxy if not already running."""
-    if is_proxy_running():
-        return True
-    
-    try:
-        # Listen on 0.0.0.0:6080 and forward to localhost:5900-5999
-        process = subprocess.Popen(
-            ["websockify", "--web=/usr/share/novnc", f"0.0.0.0:{PROXY_PORT}", "localhost:5900"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True
-        )
-        
-        with open(PROXY_PID_FILE, "w") as f:
-            f.write(str(process.pid))
-        
-        return True
-    except Exception as e:
-        print(f"Failed to start VNC proxy: {e}")
-        return False
-
-def stop_proxy() -> bool:
-    """Stop the VNC WebSocket proxy."""
-    if not os.path.exists(PROXY_PID_FILE):
-        return True
-    
-    try:
-        with open(PROXY_PID_FILE) as f:
-            pid = int(f.read().strip())
-        
-        os.kill(pid, signal.SIGTERM)
-        os.remove(PROXY_PID_FILE)
-        return True
-    except (OSError, ValueError) as e:
-        print(f"Failed to stop VNC proxy: {e}")
-        return False
 
 def ensure_proxy_running() -> bool:
-    """Ensure the VNC proxy is running, start if needed."""
-    return is_proxy_running() or start_proxy()
+    """Compatibility hook: consoles no longer start a public websockify process."""
+    return True
+
+
+async def relay_vnc(websocket: WebSocket, host: str, port: int) -> None:
+    try:
+        if not ipaddress.ip_address(host).is_loopback or not 5900 <= port <= 65535:
+            raise ValueError("VNC must use a local display")
+        reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=10)
+    except (ValueError, OSError, asyncio.TimeoutError):
+        await websocket.close(code=1011)
+        return
+    protocols = websocket.scope.get("subprotocols", [])
+    await websocket.accept(subprotocol="binary" if "binary" in protocols else None)
+
+    async def to_browser():
+        while data := await reader.read(65536):
+            await websocket.send_bytes(data)
+
+    async def to_display():
+        while True:
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                return
+            if message.get("bytes") is None:
+                raise WebSocketDisconnect(code=1003)
+            writer.write(message["bytes"])
+            await writer.drain()
+
+    tasks = [asyncio.create_task(to_browser()), asyncio.create_task(to_display())]
+    try:
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        writer.close()
+        await writer.wait_closed()
+        try:
+            await websocket.close()
+        except RuntimeError:
+            pass

@@ -73,6 +73,45 @@ def test_update_versions_reject_unit_and_path_injection(helper):
         assert not helper.VERSION_RE.fullmatch(value)
 
 
+@pytest.mark.parametrize("arguments", [
+    ["certonly", "--config", "/tmp/attacker.ini"],
+    ["renew", "--config=/tmp/attacker.ini"],
+    ["certonly", "--manual-auth-hook", "id"],
+    ["renew", "--deploy-hook", "id"],
+])
+def test_certbot_configuration_cannot_bypass_the_hook_policy(helper, arguments):
+    with pytest.raises(helper.PolicyError):
+        helper._validate_exec("certbot", arguments)
+
+
+def test_certbot_supports_the_managed_webroot_request(helper):
+    helper._validate_exec("certbot", ["certonly", "--webroot", "--webroot-path", "/var/www/html", "-d", "example.com", "--email", "admin@example.com", "--agree-tos", "--non-interactive"])
+
+
+@pytest.mark.parametrize("directive", [
+    "script-security 2\nup /tmp/script", "plugin /tmp/module.so", "config /tmp/other.ovpn",
+    "ca /etc/shadow", "auth-user-pass /etc/shadow", "log /etc/passwd", "setenv PATH /tmp",
+    "<ca>\n</ca> # hidden close\nup /tmp/script\n</ca>",
+])
+def test_openvpn_rejects_executable_directives_and_external_files(helper, tmp_path, directive):
+    profile = tmp_path / "client.ovpn"
+    profile.write_text("client\ndev tun\n" + directive + "\n")
+    profile.chmod(0o600)
+    with patch.object(helper.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=helper.os.getuid())), pytest.raises((helper.PolicyError, ValueError)):
+        helper._validated_openvpn_profile(str(profile))
+
+
+def test_openvpn_preserves_safe_inline_client_profiles(helper, tmp_path):
+    profile = tmp_path / "client.ovpn"
+    profile.write_text("# client profile\nclient\ndev tun\nremote vpn.example.com 1194\n<ca>\ncertificate-data\n</ca>\n")
+    profile.chmod(0o600)
+    with patch.object(helper.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=helper.os.getuid())):
+        sanitized = helper._validated_openvpn_profile(str(profile))
+    assert b"remote vpn.example.com 1194" in sanitized
+    assert b"<ca>\ncertificate-data\n</ca>" in sanitized
+    assert b"# client profile" not in sanitized
+
+
 def test_pam_broker_passes_password_only_via_stdin(helper, monkeypatch):
     password = b"correct horse battery staple\n"
     stdin = io.TextIOWrapper(io.BytesIO(password), encoding="utf-8")

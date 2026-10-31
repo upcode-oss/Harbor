@@ -12,11 +12,11 @@ annotated-types==0.8.0
 anyio==4.14.2
 attrs==25.3.0
 bcrypt==5.0.0
-certifi==2026.7.22
+certifi==2026.10.23
 cffi==2.1.1
 click==8.4.2
-cryptography==49.0.0
-fastapi==0.128.5
+cryptography==50.0.0
+fastapi==0.162.0
 h11==0.16.0
 httpcore==1.0.9
 httptools==0.8.0
@@ -26,6 +26,7 @@ iniconfig==2.3.0
 invoke==3.0.3
 jsonschema-specifications==2025.4.1
 jsonschema==4.25.1
+opentelemetry-api==1.45.2
 packaging==26.3
 paramiko==5.0.0
 pluggy==1.6.0
@@ -42,7 +43,7 @@ python-multipart==0.0.32
 referencing==0.36.2
 rpds-py==0.27.1
 six==1.17.0
-starlette==0.52.1
+starlette==1.10.0
 typing-inspection==0.4.2
 typing_extensions==4.16.0
 uvicorn==0.32.1

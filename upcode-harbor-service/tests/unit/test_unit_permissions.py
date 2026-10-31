@@ -88,7 +88,8 @@ class TestRolePredicates:
         assert has_storage_access("operator", {group}) is True
 
     def test_shell_role(self):
-        assert has_shell_access("operator", {"tty"}) is True
+        assert has_shell_access("operator", {"tty"}) is False
+        assert has_shell_access("administrator", {"sudo"}) is True
 
     @pytest.mark.parametrize("group", ["adm", "log"])
     def test_log_roles(self, group):

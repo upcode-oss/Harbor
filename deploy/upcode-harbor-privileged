@@ -13,6 +13,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -235,6 +236,88 @@ def _validate_nft(args: list[str]) -> None:
         raise PolicyError("nftables writes are limited to Upcode Harbor tables")
 
 
+def _validated_openvpn_profile(path: str) -> bytes:
+    """Accept data-only client profiles; never execute uploaded configuration."""
+    data = _read_service_file(path, 1_000_000)
+    text = data.decode("utf-8")
+    if "\x00" in text:
+        raise PolicyError("OpenVPN profile contains a NUL byte")
+    allowed = {
+        "client", "dev", "proto", "remote", "remote-random", "resolv-retry",
+        "nobind", "persist-key", "persist-tun", "remote-cert-tls", "verify-x509-name",
+        "cipher", "data-ciphers", "data-ciphers-fallback", "auth", "auth-nocache",
+        "auth-user-pass", "tls-version-min", "tls-version-max", "tls-cipher",
+        "tls-ciphersuites", "reneg-sec", "verb", "mute", "key-direction",
+        "connect-retry", "connect-timeout", "connect-retry-max", "explicit-exit-notify",
+        "ping", "ping-restart", "pull", "route", "route-ipv6", "redirect-gateway",
+        "dhcp-option", "tun-mtu", "mssfix", "compress", "comp-lzo", "float",
+        "sndbuf", "rcvbuf", "fast-io", "route-delay", "tls-client", "tls-timeout",
+    }
+    inline = {"ca", "cert", "key", "tls-auth", "tls-crypt", "tls-crypt-v2", "auth-user-pass"}
+    block = None
+    canonical = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if block:
+            if line == f"</{block}>":
+                canonical.append(line)
+                block = None
+            elif "<" in line or ">" in line:
+                raise PolicyError("Invalid OpenVPN inline content")
+            else:
+                canonical.append(raw_line)
+            continue
+        if not line or line.startswith(("#", ";")):
+            continue
+        if line.startswith("<"):
+            if line not in {f"<{name}>" for name in inline}:
+                raise PolicyError("Unsupported OpenVPN inline block")
+            block = line[1:-1]
+            canonical.append(line)
+            continue
+        tokens = shlex.split(line, comments=True)
+        if not tokens or tokens[0] not in allowed:
+            raise PolicyError("OpenVPN directive is outside the data-only client policy")
+        option, *values = tokens
+        if option == "auth-user-pass" and values:
+            raise PolicyError("Use inline OpenVPN credentials, not an external file")
+        if option == "dev" and values not in (["tun"], ["tap"]):
+            raise PolicyError("Only tun or tap devices are supported")
+        canonical.append(shlex.join(tokens))
+    if block:
+        raise PolicyError("Unterminated OpenVPN inline block")
+    return ("\n".join(canonical) + "\n").encode("utf-8")
+
+
+def _validate_certbot(args: list[str]) -> None:
+    if args in (["--version"], ["renew", "--quiet"], ["certificates"]):
+        return
+    if len(args) == 4 and args[:2] == ["revoke", "--cert-name"] and args[3] == "--delete-after-revoke" and DOMAIN_RE.fullmatch(args[2]):
+        return
+    if not args or args[0] != "certonly":
+        raise PolicyError("Unsupported Certbot invocation")
+    flags = {"--webroot", "--agree-tos", "--non-interactive"}
+    values = {}
+    index = 1
+    seen = set()
+    while index < len(args):
+        option = args[index]
+        if option in seen:
+            raise PolicyError("Duplicate Certbot option")
+        seen.add(option)
+        if option in flags:
+            index += 1
+        elif option in {"--webroot-path", "-d", "--email"} and index + 1 < len(args):
+            values[option] = args[index + 1]
+            index += 2
+        else:
+            raise PolicyError("Certbot option is outside the allowlist")
+    if seen != flags | {"--webroot-path", "-d", "--email"} or values.get("--webroot-path") != "/var/www/html":
+        raise PolicyError("Unsupported Certbot webroot")
+    if not DOMAIN_RE.fullmatch(values["-d"]) or not re.fullmatch(r"[A-Za-z0-9_.+%-]+@[A-Za-z0-9.-]+", values["--email"]):
+        raise PolicyError("Invalid certificate domain or email")
+
+
 def _validate_exec(command: str, args: list[str]) -> None:
     if command == "systemctl":
         _validate_systemctl(args)
@@ -303,16 +386,7 @@ def _validate_exec(command: str, args: list[str]) -> None:
         if args not in (["-t"], ["-v"]):
             raise PolicyError("nginx is limited to version and configuration tests")
     elif command == "certbot":
-        if args == ["--version"]:
-            return
-        if not args or args[0] not in {"certonly", "renew", "certificates", "revoke"}:
-            raise PolicyError("unsupported Certbot operation")
-        forbidden = ("hook", "script", "config-dir", "work-dir", "logs-dir", "server")
-        if any(any(word in value for word in forbidden) for value in args):
-            raise PolicyError("unsafe Certbot option")
-        for index, value in enumerate(args[:-1]):
-            if value in {"-d", "--cert-name"} and not DOMAIN_RE.fullmatch(args[index + 1]):
-                raise PolicyError("invalid certificate domain")
+        _validate_certbot(args)
     elif command == "openvpn":
         expected_prefix = ["--config"]
         if len(args) != 6 or args[:1] != expected_prefix or args[2:4] != ["--writepid", "/run/upcode-harbor/openvpn.pid"] or args[4:] != ["--daemon", "upcode-harbor-openvpn"]:
@@ -320,12 +394,27 @@ def _validate_exec(command: str, args: list[str]) -> None:
         config = os.path.realpath(args[1])
         if not config.startswith("/etc/upcode-harbor/vpn/") or not config.endswith(".ovpn"):
             raise PolicyError("OpenVPN configuration is outside the managed directory")
+        _validated_openvpn_profile(config)
     else:
         raise PolicyError(f"command is not in the privileged allowlist: {command}")
 
 
 def execute_command(command: str, args: list[str]) -> int:
     _validate_exec(command, args)
+    if command == "openvpn":
+        # Root-owned snapshot prevents profile replacement after validation.
+        profile = _validated_openvpn_profile(os.path.realpath(args[1]))
+        directory = Path("/run/upcode-harbor-root")
+        directory.mkdir(mode=0o700, exist_ok=True)
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+            raise PolicyError("Unsafe root runtime directory")
+        destination = directory / "openvpn.ovpn"
+        _atomic_write(destination, profile, 0o600)
+        args = [*args]
+        args[1] = str(destination)
+    if command == "certbot" and args != ["--version"]:
+        args = [*args, "--config", "/dev/null"]
     return subprocess.run([_absolute_command(command), *args], check=False).returncode
 
 
@@ -512,13 +601,14 @@ def delete_nginx(domain: str) -> int:
 
 def _read_service_file(path_value: str, maximum: int = 1_000_000) -> bytes:
     path = Path(path_value)
-    info = path.lstat()
-    invoker_uid = pwd.getpwnam(SERVICE_USER).pw_uid
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != invoker_uid:
-        raise PolicyError("staged input must be a regular file owned by the service account")
-    if info.st_mode & 0o022 or info.st_size > maximum:
-        raise PolicyError("staged input has unsafe permissions or size")
-    with path.open("rb") as handle:
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        invoker_uid = pwd.getpwnam(SERVICE_USER).pw_uid
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != invoker_uid:
+            raise PolicyError("staged input must be a regular file owned by the service account")
+        if info.st_mode & 0o022 or info.st_size > maximum:
+            raise PolicyError("staged input has unsafe permissions or size")
         return handle.read(maximum + 1)
 
 

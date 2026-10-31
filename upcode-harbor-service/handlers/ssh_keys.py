@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa, ed25519
 import logging
 from lib.logger import log_ssh
 from lib.secure_store import secure_write_bytes, secure_write_text
+from lib.ssh_trust import configure_host_key_verification
 
 logger = logging.getLogger(__name__)
 
@@ -285,7 +286,7 @@ class SSHKeyManager:
             import paramiko
             
             client = paramiko.SSHClient()
-            client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            configure_host_key_verification(client)
             
             try:
                 key = None

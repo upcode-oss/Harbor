@@ -21,10 +21,10 @@ def download_iso_endpoint(payload: ISODownloadRequest):
     """Download an ISO file from a URL."""
     try:
         info = download_iso(payload.url, payload.name)
-        log_iso(f"Downloaded ISO [{info.name}] from {payload.url}")
+        log_iso(f"Downloaded ISO [{info.name}]")
         return info.dict()
     except Exception as e:
-        log_iso(f"Failed to download ISO from {payload.url}: {e}", error=True)
+        log_iso(f"Failed to download ISO: {e}", error=True)
         raise HTTPException(status_code=400, detail=str(e))
 
 

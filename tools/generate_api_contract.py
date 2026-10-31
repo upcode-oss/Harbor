@@ -26,6 +26,8 @@ SELECTED_SCHEMAS = (
     "SSHKeyGenerateRequest",
     "SSHKeyImportRequest",
     "SSHKeyTestRequest",
+    "SSHHostRequest",
+    "SSHHostTrustRequest",
     "AppInstallRequest",
 )
 

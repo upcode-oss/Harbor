@@ -19,7 +19,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { apiUrl, getAuthHeaders, waitForJob } from "@/lib/api"
+import { apiUrl, wsUrl, getAuthHeaders, waitForJob } from "@/lib/api"
 import { MachineTags, MachineTagFilter } from "@/components/machine-tags"
 import { MachineTag, matchesTagFilter, saveMachineTags, uniqueMachineTags } from "@/lib/machine-tags"
 
@@ -416,10 +416,13 @@ export function VirtualMachines() {
 
   const handleConsole = async (name: string) => {
     try {
-      const res = await fetch(apiUrl(`/vms/${name}/vnc`))
+      const res = await fetch(apiUrl(`/auth/ws-ticket?purpose=vnc&resource=${encodeURIComponent(name)}`))
       if (res.ok) {
-        // Use websockify proxy on port 6080 with noVNC from public/novnc/
-        const url = `/novnc/vnc.html?host=${window.location.hostname}&port=6080&path=websockify&autoconnect=true&resize=scale`
+        const { ticket } = await res.json()
+        const socket = new URL(wsUrl(`/vms/${encodeURIComponent(name)}/console`))
+        socket.searchParams.set("token", ticket)
+        const params = new URLSearchParams({ host: socket.hostname, port: socket.port || (socket.protocol === "wss:" ? "443" : "80"), encrypt: socket.protocol === "wss:" ? "true" : "false", path: socket.pathname.slice(1) + socket.search, autoconnect: "true", resize: "scale" })
+        const url = `/novnc/vnc.html?${params}`
         setVncUrl(url)
         setConsoleVm(name)
         setConsoleOpen(true)

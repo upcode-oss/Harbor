@@ -8,6 +8,7 @@ import subprocess
 import threading
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket
 from fastapi.responses import JSONResponse, Response
@@ -19,6 +20,8 @@ from lib.permissions import (
     get_user_groups,
     get_permission_summary,
     has_shell_access,
+    has_container_access,
+    has_vm_access,
 )
 from lib.session_tokens import (
     create_session_token,
@@ -224,16 +227,27 @@ async def auth_logout(request: Request):
 
 
 @router.get("/auth/ws-ticket")
-async def get_ws_ticket(request: Request):
+async def get_ws_ticket(request: Request, purpose: Literal["shell", "container", "vnc"] = "shell", resource: str = ""):
     """Issue a short-lived one-time token for WebSocket authentication."""
     client_ip = request.client.host if request.client else "unknown"
     if not _check_ws_ticket_rate_limit(client_ip):
         raise HTTPException(status_code=429, detail="too many ticket requests")
-    username = getattr(request.state, "user", None) or "authenticated"
+    username = getattr(request.state, "user", None)
     if hasattr(request.state, "api_token"):
         raise HTTPException(status_code=403, detail="API tokens cannot issue WebSocket tickets")
+    groups = getattr(request.state, "groups", None)
+    if groups is None:
+        groups = get_user_groups(username or "")
+    allowed = {"shell": has_shell_access, "container": has_container_access, "vnc": has_vm_access}[purpose]
+    if not username or not allowed(username, groups):
+        raise HTTPException(status_code=403, detail="Console access denied")
+    if purpose != "shell" and not resource:
+        raise HTTPException(status_code=422, detail="A console resource is required")
+    session_token = _request_session_token(request)
+    if not session_token:
+        raise HTTPException(status_code=401, detail="A session is required")
     try:
-        ticket = _create_ws_ticket(username)
+        ticket = _create_ws_ticket(username, purpose=purpose, resource=resource, session_token=session_token)
     except RuntimeError:
         raise HTTPException(status_code=503, detail="ticket store full — try again shortly")
     return {"ticket": ticket}
@@ -381,7 +395,7 @@ async def system_shell_websocket(websocket: WebSocket):
 
     ticket = websocket.query_params.get("token")
     if ticket:
-        ticket_user = _consume_ws_ticket(ticket)
+        ticket_user = _consume_ws_ticket(ticket, purpose="shell")
         if ticket_user:
             authenticated = True
             shell_username = ticket_user
@@ -422,13 +436,10 @@ async def system_shell_websocket(websocket: WebSocket):
         return
 
     _shell_groups = get_user_groups(shell_username or "")
-    if api_token_principal:
-        shell_allowed = check_api_token_capability(
-            api_token_principal,
-            "shell:access",
-        )
-    else:
-        shell_allowed = has_shell_access(shell_username or "", _shell_groups)
+    # A host shell needs a real Linux identity, never a synthetic API principal.
+    shell_allowed = not api_token_principal and has_shell_access(shell_username or "", _shell_groups)
+    if shell_username == "root" and load_settings().deny_root_login:
+        shell_allowed = False
     if not shell_allowed:
         await websocket.accept()
         await websocket.close(code=4403)
@@ -457,12 +468,8 @@ async def system_shell_websocket(websocket: WebSocket):
             os.dup2(slave_fd, 2)
             if slave_fd > 2:
                 os.close(slave_fd)
-            try:
-                os.chdir(os.path.expanduser("~"))
-            except OSError:
-                os.chdir("/")
-            os.environ["PWD"] = os.getcwd()
-            os.environ['TERM'] = 'xterm-256color'
+            os.chdir(os.path.expanduser("~"))
+            os.environ["TERM"] = "xterm-256color"
             os.execvp("bash", ["bash", "-l"])
             os._exit(1)
 

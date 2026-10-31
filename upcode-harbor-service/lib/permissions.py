@@ -326,6 +326,7 @@ def _build_route_policies() -> Mapping[tuple[str, str], PermissionAction]:
         "/settings/vpn/upload",
         "/settings/vpn/start",
         "/settings/vpn/stop",
+        "/ssh-keys/host-key",
         "/settings/notifications",
         "/settings/notifications/test/email",
         "/settings/notifications/test/webhook",
@@ -357,6 +358,7 @@ def _build_route_policies() -> Mapping[tuple[str, str], PermissionAction]:
         PermissionAction.ADMIN_WRITE,
         "PUT",
         "/firewall/chains/policy",
+        "/ssh-keys/known-hosts",
         "/users/{username}",
         "/users/{username}/keys",
         "/groups/{name}",
@@ -574,9 +576,9 @@ def has_storage_access(username: str, groups: Set[str]) -> bool:
 
 
 def has_shell_access(username: str, groups: Set[str]) -> bool:
-    """Return whether the principal may open a system shell."""
+    """The service console exposes host credentials and is Linux-admin only."""
 
-    return is_admin(username, groups) or bool(groups & SHELL_GROUPS)
+    return is_admin(username, groups)
 
 
 def has_log_access(username: str, groups: Set[str]) -> bool:

@@ -2,8 +2,10 @@
 
 import os
 import re
+import tempfile
+from lib.vm_paths import validate_vm_name
 
-from fastapi import APIRouter, HTTPException, UploadFile, File
+from fastapi import APIRouter, HTTPException, UploadFile, File, WebSocket
 from fastapi.responses import FileResponse
 
 from lib.models import VirtualMachineCreate, VirtualMachineUpdate, MachineTagsUpdate
@@ -19,6 +21,25 @@ from handlers.vms import (
 from handlers.isos import get_iso_dir
 
 router = APIRouter()
+
+
+@router.websocket("/vms/{name}/console")
+async def vm_console(websocket: WebSocket, name: str):
+    from lib.ws_tickets import consume_ticket
+    from lib.permissions import get_user_groups, has_vm_access
+    from lib.vnc_proxy import relay_vnc
+
+    username = consume_ticket(websocket.query_params.get("token", ""), purpose="vnc", resource=name)
+    if not username or not has_vm_access(username, get_user_groups(username)):
+        await websocket.close(code=4403)
+        return
+    try:
+        validate_vm_name(name)
+        display = get_vnc_info(name)
+    except Exception:
+        await websocket.close(code=1011)
+        return
+    await relay_vnc(websocket, display["host"], display["port"])
 
 
 @router.get("/vms")
@@ -237,15 +258,17 @@ async def import_vm_endpoint(
     storage_path: str = "",
 ):
     """Import a VM from an uploaded OVA or OVF file."""
-    if not name.strip():
-        raise HTTPException(status_code=400, detail="name is required")
+    try:
+        name = validate_vm_name(name.strip())
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     if not file.filename or not file.filename.lower().endswith((".ova", ".ovf")):
         raise HTTPException(status_code=400, detail="Only .ova or .ovf files are supported")
 
     os.makedirs(IMPORT_DIR, exist_ok=True)
-    upload_path = os.path.join(IMPORT_DIR, f"upload_{name}{os.path.splitext(file.filename)[1].lower()}")
+    descriptor, upload_path = tempfile.mkstemp(prefix="upload_", suffix=os.path.splitext(file.filename)[1].lower(), dir=IMPORT_DIR)
     try:
-        with open(upload_path, "wb") as f:
+        with os.fdopen(descriptor, "wb") as f:
             while chunk := await file.read(1 << 20):
                 f.write(chunk)
         vm = import_vm_ova(

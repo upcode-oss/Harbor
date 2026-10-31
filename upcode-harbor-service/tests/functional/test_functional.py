@@ -294,7 +294,8 @@ class TestWsTicketFlow:
             ticket = ticket_resp.json()["ticket"]
 
             # Consume ticket (simulates WS connection establishment)
-            username = wst.consume_ticket(ticket)
+            with patch("lib.ws_tickets.verify_session_token", return_value="testuser"):
+                username = wst.consume_ticket(ticket)
             assert username is not None
 
             # Ticket is now consumed
@@ -315,8 +316,8 @@ class TestWsTicketFlow:
 
         # Manually move expiry time into the past
         with wst._lock:
-            u, _ = wst._tickets[ticket]
-            wst._tickets[ticket] = (u, datetime.utcnow() - timedelta(seconds=1))
+            from dataclasses import replace
+            wst._tickets[ticket] = replace(wst._tickets[ticket], expires=datetime.utcnow() - timedelta(seconds=1))
 
         assert wst.consume_ticket(ticket) is None
 

@@ -1,5 +1,5 @@
 # Exact CLI dependency set. Keep synchronized with requirements.txt.
-certifi==2026.7.22
+certifi==2026.10.23
 charset-normalizer==3.4.3
 idna==3.18
 markdown-it-py==3.0.0
@@ -7,4 +7,4 @@ mdurl==0.1.2
 Pygments==2.20.0
 requests==2.33.0
 rich==13.9.4
-urllib3==2.5.0
+urllib3==2.8.0

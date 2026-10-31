@@ -26,6 +26,7 @@ import uuid
 from contextlib import contextmanager
 from lib.encryption import get_encryption_manager
 from lib.logger import log_backup
+from lib.ssh_trust import configure_host_key_verification
 
 try:
     logging.basicConfig(
@@ -210,7 +211,7 @@ class RemoteBackupStorage(BackupStorage):
         """Connect to remote server via SSH."""
         try:
             self.ssh_client = paramiko.SSHClient()
-            self.ssh_client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            configure_host_key_verification(self.ssh_client)
             
             if self.auth_config.auth_type == 'ssh_key':
                 key_path = self.auth_config.ssh_key_path

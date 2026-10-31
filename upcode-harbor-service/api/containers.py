@@ -18,6 +18,7 @@ from datetime import datetime
 
 from lib.models import ContainerCreate, Container, ImagePullRequest, DockerVolumeCreate, LXCStorageCreate, MachineTagsUpdate
 from lib.machine_tags import container_tag_key, machine_tag_key, save_machine_tags, remove_machine_tags
+from lib.archive_security import safe_extract_tar
 from handlers.containers import (
     list_all_containers, get_docker_images, get_lxc_images,
     get_docker_image_details, get_lxc_image_details,
@@ -338,11 +339,12 @@ async def container_terminal(websocket: WebSocket, name: str):
     # Authenticate before accepting — middleware bypasses all WS upgrades
     from lib.ws_tickets import consume_ticket
     from lib.api_tokens import verify_api_token
-    from lib.permissions import check_api_token_capability
+    from lib.permissions import check_api_token_capability, get_user_groups, has_container_access
     authenticated = False
     ticket = websocket.query_params.get("token")
-    if ticket and consume_ticket(ticket):
-        authenticated = True
+    if ticket:
+        username = consume_ticket(ticket, purpose="container", resource=name)
+        authenticated = bool(username and has_container_access(username, get_user_groups(username)))
     authorization = websocket.headers.get("Authorization", "")
     if not authenticated and authorization.lower().startswith("bearer "):
         api_token = verify_api_token(authorization.split(" ", 1)[1].strip())
@@ -501,7 +503,7 @@ def build_docker_image(request: Request, image: str, tag: str = "latest", docker
     """
     print("[containers.build] incoming request", request.method, request.url)
     try:
-        print("[containers.build] headers:", dict(request.headers))
+        print("[containers.build] request received")
     except Exception:
         pass
 
@@ -519,7 +521,7 @@ def build_docker_image(request: Request, image: str, tag: str = "latest", docker
                 f.write(context.file.read())
             try:
                 with tarfile.open(ctx_path) as tar:
-                    tar.extractall(path=tempdir)
+                    safe_extract_tar(tar, tempdir, max_bytes=8 * 1024**3)
             except tarfile.ReadError:
                 pass
         if dockerfile:
@@ -553,7 +555,7 @@ def build_docker_image_stream(request: Request, image: str, tag: str = "latest",
     """
     print("[containers.build.stream] incoming request", request.method, request.url)
     try:
-        print("[containers.build.stream] headers:", dict(request.headers))
+        print("[containers.build.stream] request received")
     except Exception:
         pass
 
@@ -594,7 +596,7 @@ def build_docker_image_stream(request: Request, image: str, tag: str = "latest",
                     f.write(context_bytes)
                 try:
                     with tarfile.open(ctx_path) as tar:
-                        tar.extractall(path=tempdir)
+                        safe_extract_tar(tar, tempdir, max_bytes=8 * 1024**3)
                 except tarfile.ReadError:
                     pass
             if dockerfile_bytes:

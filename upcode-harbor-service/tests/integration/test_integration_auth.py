@@ -36,7 +36,7 @@ def _make_auth_app(pam_ok: bool = True, deny_root_login: bool = False):
     @app.middleware("http")
     async def inject_user(request: Request, call_next):
         request.state.user = "testuser"
-        request.state.groups = set()
+        request.state.groups = {"sudo"}
         with (
             patch("api.auth.pam_auth", _pam_inst),
             patch("api.auth.load_settings", return_value=MagicMock(
@@ -194,21 +194,21 @@ class TestAuthWsTicket:
     def test_returns_ticket(self):
         app, _ = _make_auth_app()
         with TestClient(app, raise_server_exceptions=False) as client:
-            resp = client.get("/auth/ws-ticket")
+            resp = client.get("/auth/ws-ticket", headers={"Authorization": "Bearer test-session"})
         assert resp.status_code == 200
         assert "ticket" in resp.json()
 
     def test_ticket_is_string(self):
         app, _ = _make_auth_app()
         with TestClient(app, raise_server_exceptions=False) as client:
-            resp = client.get("/auth/ws-ticket")
+            resp = client.get("/auth/ws-ticket", headers={"Authorization": "Bearer test-session"})
         assert isinstance(resp.json()["ticket"], str)
 
     def test_each_call_returns_unique_ticket(self):
         app, _ = _make_auth_app()
         with TestClient(app, raise_server_exceptions=False) as client:
-            t1 = client.get("/auth/ws-ticket").json()["ticket"]
-            t2 = client.get("/auth/ws-ticket").json()["ticket"]
+            t1 = client.get("/auth/ws-ticket", headers={"Authorization": "Bearer test-session"}).json()["ticket"]
+            t2 = client.get("/auth/ws-ticket", headers={"Authorization": "Bearer test-session"}).json()["ticket"]
         assert t1 != t2
 
 
