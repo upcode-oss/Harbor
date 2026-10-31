@@ -39,6 +39,8 @@ import {
 import { TerminalEmulator } from "@/components/terminal-emulator"
 import { apiUrl } from "@/lib/api"
 import { NotificationContainer } from "@/components/ui/notification"
+import { MachineTags, MachineTagFilter } from "@/components/machine-tags"
+import { MachineTag, matchesTagFilter, saveMachineTags, uniqueMachineTags } from "@/lib/machine-tags"
 
 export function Containers() {
   interface ContainerData {
@@ -52,6 +54,8 @@ export function Containers() {
     cpu: number
     memory: number
     created: string
+    tags?: MachineTag[]
+    runtime_name?: string | null
   }
 
   const [containers, setContainers] = useState<ContainerData[]>([])
@@ -76,6 +80,7 @@ export function Containers() {
   const [error, setError] = useState<string | null>(null)
   const [activeTerminal, setActiveTerminal] = useState<string | null>(null)
   const [filter, setFilter] = useState("")
+  const [tagFilter, setTagFilter] = useState("all")
   const [open, setOpen] = useState(false)
   const [view, setView] = useState<"grid" | "list">("list")
   const [composeOpen, setComposeOpen] = useState(false)
@@ -392,9 +397,24 @@ useEffect(() => {
   const statusClass = (status: string) =>
     status === "running" ? "bg-green-600 text-white" : "bg-red-600 text-white"
 
+  const availableTags = uniqueMachineTags(containers)
+
+  const handleSaveTags = async (container: ContainerData, tags: MachineTag[]) => {
+    const query = new URLSearchParams({ name: container.name, type: container.type })
+    if (container.runtime_name) query.set("runtime_name", container.runtime_name)
+    const saved = await saveMachineTags(`/containers/tags?${query}`, tags)
+    const backend = (type: string) => type.toLowerCase() === "docker-compose" ? "docker" : type.toLowerCase()
+    setContainers((previous) => previous.map((item) =>
+      backend(item.type) === backend(container.type) &&
+      (item.runtime_name || item.name) === (container.runtime_name || container.name)
+        ? { ...item, tags: saved } : item
+    ))
+    setSuccess(`Tags for ${container.name} saved`)
+  }
+
   const groupedContainers = () => {
     const filtered = containers.filter(
-      (c) => !filter || c.type.toLowerCase() === filter.toLowerCase()
+      (c) => (!filter || c.type.toLowerCase() === filter.toLowerCase()) && matchesTagFilter(c.tags, tagFilter)
     )
     
     if (filter.toLowerCase() !== "docker-compose") {
@@ -422,12 +442,13 @@ useEffect(() => {
   return (
     <div className="space-y-6">
       <NotificationContainer success={success} error={error} onClearSuccess={() => setSuccess(null)} onClearError={() => setError(null)} />
-      <div className="flex justify-between items-center">
+      <div className="flex flex-wrap justify-between items-center gap-4">
         <div>
           <h2 className="text-3xl font-bold tracking-tight">Container</h2>
           <p className="text-muted-foreground">Manage Docker, LXC, Pods and Kubernetes containers</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <MachineTagFilter tags={availableTags} value={tagFilter} onChange={setTagFilter} />
           <div className="w-48">
             <Select
               value={filter}
@@ -775,6 +796,9 @@ volumes:
       </div>
 
       {/* Docker Compose Groups */}
+      {filteredContainers.length === 0 && Object.keys(composeGroups).length === 0 && (view === "grid" || filter === "Docker-Compose") && (
+        <p className="rounded-lg border p-8 text-center text-sm text-muted-foreground">No containers match the selected filters.</p>
+      )}
       {Object.keys(composeGroups).length > 0 && (
         <div className="space-y-4">
           {Object.entries(composeGroups).map(([project, projectContainers]) => (
@@ -789,14 +813,15 @@ volumes:
               <CardContent>
                 <div className="grid gap-2">
                   {projectContainers.map((container) => (
-                    <div key={container.id} className="flex items-center justify-between p-2 border rounded">
-                      <div className="flex items-center gap-2">
+                    <div key={`${container.type}:${container.runtime_name || container.name}`} className="flex flex-wrap items-center justify-between gap-2 p-2 border rounded">
+                      <div className="flex flex-wrap items-center gap-2">
                         <Container className="h-4 w-4" />
                         <span className="font-medium">{container.name.split("/")[1]}</span>
                         <span className="text-sm text-muted-foreground">{container.image}</span>
                         <Badge className={statusClass(container.status)}>
                           {container.status}
                         </Badge>
+                        <MachineTags name={container.name} tags={container.tags} availableTags={availableTags} onSave={(tags) => handleSaveTags(container, tags)} />
                       </div>
                       <div className="flex space-x-2">
                         {container.status === "running" && (
@@ -852,19 +877,20 @@ volumes:
       )}
 
       {filter !== "Docker-Compose" && (view === "grid" ? (
-        <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+        <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))]">
           {filteredContainers.map((container) => (
-            <Card key={container.id} className="rounded-lg aspect-[4/3] flex flex-col">
+            <Card key={`${container.type}:${container.runtime_name || container.name}`} className="min-w-0 rounded-lg flex flex-col">
                 <CardHeader className="p-3 pb-2">
-                  <CardTitle className="flex items-center gap-2">
+                  <CardTitle className="flex flex-wrap items-center gap-2">
                     <Container className="h-5 w-5" />
-                    <span className="font-medium">{container.name}</span>
+                    <span className="min-w-0 break-all font-medium">{container.name}</span>
                     <Badge className={statusClass(container.status)}>
                       {container.status === "running" ? "Running" : "Stopped"}
                     </Badge>
                     <Badge variant="outline">{container.type}</Badge>
                   </CardTitle>
                   <CardDescription>{container.image}</CardDescription>
+                  <MachineTags name={container.name} tags={container.tags} availableTags={availableTags} onSave={(tags) => handleSaveTags(container, tags)} />
                 </CardHeader>
                 <CardContent className="p-3 pt-0 flex-grow">
                   <div className="grid grid-cols-2 gap-2 text-sm">
@@ -889,7 +915,7 @@ volumes:
                   </div>
                 </CardContent>
                 <CardFooter className="p-3 pt-0 mt-auto justify-end">
-                  <div className="flex space-x-2">
+                  <div className="flex flex-wrap justify-end gap-2">
                     {container.status === "running" && (
                       <Button
                         variant="outline"
@@ -965,12 +991,13 @@ volumes:
                   </TableRow>
                 ) : (
                   filteredContainers.map((container) => (
-                    <TableRow key={container.id} className="hover:bg-muted/40">
+                    <TableRow key={`${container.type}:${container.runtime_name || container.name}`} className="hover:bg-muted/40">
                       <TableCell className="font-medium">
                         <div className="flex items-center gap-2">
                           <Container className="h-4 w-4" />
                           <span className="font-medium">{container.name}</span>
                         </div>
+                        <MachineTags name={container.name} tags={container.tags} availableTags={availableTags} onSave={(tags) => handleSaveTags(container, tags)} />
                       </TableCell>
                       <TableCell>
                         <Badge className={statusClass(container.status)}>

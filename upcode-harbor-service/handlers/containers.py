@@ -9,6 +9,7 @@ from typing import List
 from datetime import datetime
 from lib.models import Container, ContainerImageInfo, DockerVolumeInfo, LXCStorageInfo
 from lib.logger import log_container
+from lib.machine_tags import container_tag_key, read_machine_tags
 
 
 def _lxc_available() -> bool:
@@ -304,6 +305,7 @@ def get_docker_compose_stacks() -> List[Container]:
             Container(
                 id=0,
                 name=f"{project}/{service}" if service else name,
+                runtime_name=name,
                 type="Docker-Compose",
                 status="running" if status.lower().startswith("up") else "stopped",
                 image=image,
@@ -350,8 +352,10 @@ def list_all_containers(include_compose: bool = False) -> List[Container]:
     # Filter out Docker-Compose containers if not explicitly requested
     if not include_compose:
         all_containers = [c for c in all_containers if c.type != "Docker-Compose"]
+    tags = read_machine_tags()
     for idx, c in enumerate(all_containers, start=1):
         c.id = idx
+        c.tags = tags.get(container_tag_key(c), [])
     return all_containers
 
 

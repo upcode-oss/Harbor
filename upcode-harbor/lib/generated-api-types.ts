@@ -1,5 +1,14 @@
 // Generated from the FastAPI OpenAPI schema. Do not edit by hand.
 
+export interface MachineTag {
+  name: string
+  color: string
+}
+
+export interface MachineTagsUpdate {
+  tags: MachineTag[]
+}
+
 export interface BackupServerCreate {
   name: string
   type: 'local' | 'remote'

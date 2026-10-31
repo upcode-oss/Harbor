@@ -20,6 +20,8 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { apiUrl, getAuthHeaders, waitForJob } from "@/lib/api"
+import { MachineTags, MachineTagFilter } from "@/components/machine-tags"
+import { MachineTag, matchesTagFilter, saveMachineTags, uniqueMachineTags } from "@/lib/machine-tags"
 
 export function VirtualMachines() {
   interface VMData {
@@ -31,6 +33,7 @@ export function VirtualMachines() {
     iso: string
     disks: string[]
     created: string
+    tags?: MachineTag[]
     autostart?: boolean
     network_bridge?: string
     vlan_id?: number
@@ -42,6 +45,7 @@ export function VirtualMachines() {
   }
 
   const [vms, setVms] = useState<VMData[]>([])
+  const [tagFilter, setTagFilter] = useState("all")
   const [isos, setIsos] = useState<string[]>([])
   const [drives, setDrives] = useState<Array<{device: string, mountpoint: string, mounted: boolean, name: string}>>([])
   const [storagePath, setStoragePath] = useState<string>("")
@@ -556,15 +560,25 @@ export function VirtualMachines() {
     return "text-green-600"
   }
 
+  const availableTags = uniqueMachineTags(vms)
+  const filteredVms = vms.filter((vm) => matchesTagFilter(vm.tags, tagFilter))
+
+  const handleSaveTags = async (vm: VMData, tags: MachineTag[]) => {
+    const saved = await saveMachineTags(`/vms/${encodeURIComponent(vm.name)}/tags`, tags)
+    setVms((previous) => previous.map((item) => item.name === vm.name ? { ...item, tags: saved } : item))
+    setSuccess(`Tags for ${vm.name} saved`)
+  }
+
   return (
     <div className="space-y-6">
       <NotificationContainer success={success} error={error} onClearSuccess={() => setSuccess(null)} onClearError={() => setError(null)} />
-      <div className="flex justify-between items-center">
+      <div className="flex flex-wrap justify-between items-center gap-4">
         <div>
           <h2 className="text-3xl font-bold tracking-tight">Virtual Machines</h2>
           <p className="text-muted-foreground">Manage your virtual machines</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <MachineTagFilter tags={availableTags} value={tagFilter} onChange={setTagFilter} />
           <Button variant={view === "grid" ? "secondary" : "outline"} size="icon" onClick={() => setView("grid")}> <LayoutGrid className="h-4 w-4" /></Button>
           <Button variant={view === "list" ? "secondary" : "outline"} size="icon" onClick={() => setView("list")}> <ListIcon className="h-4 w-4" /></Button>
           <Button variant="outline" onClick={() => { setImportFile(null); setImportName(""); setImportNetworkMode("nat"); setImportBridgeInterface(""); setImportVlanId(""); setImportInternalNetwork(""); setImportAutostart(false); setImportStoragePath(""); setImportOpen(true) }}>
@@ -816,17 +830,19 @@ export function VirtualMachines() {
       </div>
 
       {view === "grid" ? (
-        <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-          {vms.map(vm => (
-            <Card key={vm.id} className="rounded-lg aspect-[4/3] flex flex-col">
+        <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))]">
+          {filteredVms.length === 0 && <p className="col-span-full rounded-lg border p-8 text-center text-sm text-muted-foreground">No virtual machines match the selected filters.</p>}
+          {filteredVms.map(vm => (
+            <Card key={vm.name} className="min-w-0 rounded-lg flex flex-col">
               <CardHeader className="p-3 pb-2">
-                <CardTitle className="flex items-center gap-2">
-                  {vm.name}
+                <CardTitle className="flex flex-wrap items-center gap-2">
+                  <span className="min-w-0 break-all">{vm.name}</span>
                   <Badge className={statusClass(vm.status)}>
                     {vm.status === "running" ? "Running" : vm.status === "stopped" ? "Stopped" : vm.status}
                   </Badge>
                 </CardTitle>
                 <CardDescription>{vm.iso}</CardDescription>
+                <MachineTags name={vm.name} tags={vm.tags} availableTags={availableTags} onSave={(tags) => handleSaveTags(vm, tags)} />
               </CardHeader>
               <CardContent className="p-3 pt-0 flex-grow">
                 <div className="grid grid-cols-2 gap-2 text-sm">
@@ -850,7 +866,7 @@ export function VirtualMachines() {
                   </div>
                 </div>
               </CardContent>
-              <div className="p-3 pt-0 mt-auto flex justify-end space-x-2">
+              <div className="p-3 pt-0 mt-auto flex flex-wrap justify-end gap-2">
                 {vm.status === "running" ? (
                   <Button variant="destructive" size="icon" onClick={() => handleStop(vm.name)}>
                     <Square className="h-4 w-4" />
@@ -901,16 +917,19 @@ export function VirtualMachines() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {vms.length === 0 ? (
+                {filteredVms.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={8} className="text-center">
                       No virtual machines found
                     </TableCell>
                   </TableRow>
                 ) : (
-                  vms.map((vm) => (
-                    <TableRow key={vm.id} className="hover:bg-muted/40">
-                      <TableCell className="py-2">{vm.name}</TableCell>
+                  filteredVms.map((vm) => (
+                    <TableRow key={vm.name} className="hover:bg-muted/40">
+                      <TableCell className="py-2">
+                        {vm.name}
+                        <MachineTags name={vm.name} tags={vm.tags} availableTags={availableTags} onSave={(tags) => handleSaveTags(vm, tags)} />
+                      </TableCell>
                       <TableCell>
                         <Badge className={statusClass(vm.status)}>
                           {vm.status === "running" ? "Running" : vm.status === "stopped" ? "Stopped" : vm.status}

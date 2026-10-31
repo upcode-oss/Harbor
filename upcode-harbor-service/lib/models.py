@@ -2,8 +2,36 @@
 Pydantic models for the Upcode Harbor API.
 """
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing import List, Optional, Literal
+
+
+class MachineTag(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def trim_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("color")
+    @classmethod
+    def normalize_color(cls, value: str) -> str:
+        return value.lower()
+
+
+class MachineTagsUpdate(BaseModel):
+    tags: List[MachineTag] = Field(max_length=20)
+
+    @field_validator("tags")
+    @classmethod
+    def unique_tags(cls, tags: List[MachineTag]) -> List[MachineTag]:
+        identities = [(tag.name.casefold(), tag.color) for tag in tags]
+        if len(identities) != len(set(identities)):
+            raise ValueError("Duplicate tags are not allowed")
+        return tags
+
 
 class Container(BaseModel):
     id: int
@@ -17,6 +45,8 @@ class Container(BaseModel):
     cpu: float
     memory: int
     created: str
+    tags: List[MachineTag] = Field(default_factory=list)
+    runtime_name: str | None = None  # Native name for Compose service aliases
 
 class ContainerCreate(BaseModel):
     name: str
@@ -224,6 +254,7 @@ class VirtualMachine(BaseModel):
     iso: str
     disks: List[str]
     created: str
+    tags: List[MachineTag] = Field(default_factory=list)
     autostart: bool | None = None
     network_bridge: str | None = None
     vlan_id: Optional[int] = None

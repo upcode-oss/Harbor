@@ -76,6 +76,7 @@ class Container(BaseModel):
 |---|---|---|
 | `GET` | `/containers` | All containers (Docker + LXC + K8s) |
 | `POST` | `/containers` | Create container |
+| `PUT` | `/containers/tags?name={name}&type={type}` | Replace a container's colored text tags |
 | `POST` | `/containers/{name}/start` | Start container |
 | `POST` | `/containers/{name}/stop` | Stop container |
 | `DELETE` | `/containers/{name}` | Delete container |
@@ -86,6 +87,24 @@ class Container(BaseModel):
 | `POST` | `/containers/{name}/exec` | Execute command in container |
 
 ---
+
+## Machine tags
+
+Container inventory entries include `tags: [{"name": "Production", "color": "#22c55e"}]`.
+Send `{"tags": [...]}` to `PUT /containers/tags` with the inventory name and type
+as query parameters. An empty list removes all tags. Each machine supports up to
+20 tags, each with 1–80 characters of trimmed text and a six-digit hex color.
+Duplicate text/color pairs are rejected. This endpoint requires container write
+access and returns 404 for unknown machines.
+
+Tags are stored atomically in `machine-tags.json` under the Harbor configuration
+directory, with a process lock for concurrent updates. They are keyed by runtime
+and native name, independent of transient inventory IDs. Compose entries expose
+`runtime_name` and share the native Docker container's tags. Tags are removed when
+the container is deleted through Harbor. When a Compose service has multiple
+replicas, pass `runtime_name` as an additional query parameter to select a replica.
+The UI supports tag and untagged filters
+alongside the existing runtime filter in list, grid, and Compose views.
 
 ## App Store Integration
 

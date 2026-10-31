@@ -177,6 +177,7 @@ def _build_route_policies() -> Mapping[tuple[str, str], PermissionAction]:
     add(
         PermissionAction.CONTAINER_WRITE,
         "PUT",
+        "/containers/tags",
         "/containers/compose-projects/{project_name}/services/{service_name}",
         "/containers/compose-projects/{project_name}/compose",
     )
@@ -219,6 +220,7 @@ def _build_route_policies() -> Mapping[tuple[str, str], PermissionAction]:
         "/isos",
     )
     add(PermissionAction.VM_WRITE, "PATCH", "/vms/{name}")
+    add(PermissionAction.VM_WRITE, "PUT", "/vms/{name}/tags")
     add(
         PermissionAction.VM_WRITE,
         "DELETE",

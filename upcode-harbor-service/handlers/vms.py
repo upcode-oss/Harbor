@@ -13,6 +13,7 @@ from typing import List
 from datetime import datetime
 from lib.models import VirtualMachine
 from lib.logger import log_vm
+from lib.machine_tags import machine_tag_key, read_machine_tags, remove_machine_tags
 from lib.secure_store import ensure_config_directory, secure_write_json
 from handlers.notifications import notify
 
@@ -736,15 +737,18 @@ def delete_vm(name: str) -> None:
     
     vms = [v for v in load_vms() if v.name != name]
     save_vms(vms)
+    remove_machine_tags(machine_tag_key("vm", name))
     log_vm(f"Deleted VM [{name}]")
     notify("vm_delete", f"VM '{name}' has been permanently deleted")
 
 def list_vms_with_status() -> List[VirtualMachine]:
     """List all VMs with their current status from virsh."""
     existing = load_vms()
+    tags = read_machine_tags()
     statuses = parse_virsh_list()
     
     for vm in existing:
+        vm.tags = tags.get(machine_tag_key("vm", vm.name), [])
         vm.status = statuses.get(vm.name, vm.status)
         
         if vm.status == "running":

@@ -2,7 +2,7 @@
 API routes for container management.
 """
 
-from fastapi import APIRouter, HTTPException, WebSocket, File, UploadFile, Request
+from fastapi import APIRouter, HTTPException, WebSocket, File, UploadFile, Request, Query
 from starlette.websockets import WebSocketDisconnect
 from typing import Dict, List
 import subprocess
@@ -16,7 +16,8 @@ import struct
 import termios
 from datetime import datetime
 
-from lib.models import ContainerCreate, Container, ImagePullRequest, DockerVolumeCreate, LXCStorageCreate
+from lib.models import ContainerCreate, Container, ImagePullRequest, DockerVolumeCreate, LXCStorageCreate, MachineTagsUpdate
+from lib.machine_tags import container_tag_key, machine_tag_key, save_machine_tags, remove_machine_tags
 from handlers.containers import (
     list_all_containers, get_docker_images, get_lxc_images,
     get_docker_image_details, get_lxc_image_details,
@@ -58,6 +59,24 @@ def list_containers(include_compose: bool = False):
     """List all containers from all backends."""
     all_containers = list_all_containers(include_compose=include_compose)
     return [c.dict() for c in all_containers]
+
+
+@router.put("/tags", response_model=MachineTagsUpdate)
+def update_container_tags(
+    payload: MachineTagsUpdate, name: str, container_type: str = Query(alias="type"),
+    runtime_name: str | None = None,
+):
+    """Replace display tags; query parameters also support Compose names with '/'."""
+    container = next((
+        c for c in list_all_containers(include_compose=True)
+        if c.name == name and c.type.lower() == container_type.lower()
+        and (runtime_name is None or (c.runtime_name or c.name) == runtime_name)
+    ), None)
+    if container is None:
+        raise HTTPException(status_code=404, detail="Container not found")
+    tags = save_machine_tags(container_tag_key(container), payload.tags)
+    return MachineTagsUpdate(tags=tags)
+
 
 @router.post("")
 def create_container(payload: ContainerCreate):
@@ -278,6 +297,7 @@ def get_container_logs(name: str, lines: int = 100):
 def delete_container(name: str):
     """Delete a container by name if possible."""
     ctype = find_container_type(name)
+    tag_backend = {"docker": "docker", "lxc": "lxc", "k8s": "kubernetes"}.get(ctype)
     
     if ctype == "docker":
         if shutil.which("docker") is None:
@@ -302,10 +322,12 @@ def delete_container(name: str):
     
     elif ctype == "api":
         from handlers.containers import containers
+        tag_backend = next((c.type for c in containers if c.name == name), "api")
         containers[:] = [c for c in containers if c.name != name]
     else:
         raise HTTPException(status_code=404, detail="container not found")
     
+    remove_machine_tags(machine_tag_key("container", name, tag_backend))
     log_container(f"Deleted container [{name}] (type: {ctype})")
     notify("container_delete", f"Container '{name}' deleted | Type: {ctype.upper()}")
     return {"detail": "deleted"}

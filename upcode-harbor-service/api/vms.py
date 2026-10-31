@@ -6,11 +6,12 @@ import re
 from fastapi import APIRouter, HTTPException, UploadFile, File
 from fastapi.responses import FileResponse
 
-from lib.models import VirtualMachineCreate, VirtualMachineUpdate
+from lib.models import VirtualMachineCreate, VirtualMachineUpdate, MachineTagsUpdate
+from lib.machine_tags import machine_tag_key, save_machine_tags
 from lib.logger import log_vm
 from lib.jobs import enqueue_job, get_job
 from handlers.vms import (
-    list_vms_with_status, create_vm, update_vm, start_vm, shutdown_vm,
+    list_vms_with_status, load_vms, create_vm, update_vm, start_vm, shutdown_vm,
     delete_vm, get_vnc_info, clone_vm, list_snapshots, create_snapshot,
     delete_snapshot, restore_snapshot, import_vm_ova,
     EXPORT_DIR, IMPORT_DIR,
@@ -24,6 +25,15 @@ router = APIRouter()
 def list_vms():
     """List virtual machines."""
     return [vm.dict() for vm in list_vms_with_status()]
+
+
+@router.put("/vms/{name}/tags", response_model=MachineTagsUpdate)
+def update_vm_tags(name: str, payload: MachineTagsUpdate):
+    """Update display tags without changing or stopping the VM."""
+    if not any(vm.name == name for vm in load_vms()):
+        raise HTTPException(status_code=404, detail="Virtual machine not found")
+    tags = save_machine_tags(machine_tag_key("vm", name), payload.tags)
+    return MachineTagsUpdate(tags=tags)
 
 
 @router.post("/vms")

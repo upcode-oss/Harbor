@@ -16,6 +16,8 @@ SERVICE = ROOT / "upcode-harbor-service"
 TS_PATH = ROOT / "upcode-harbor" / "lib" / "generated-api-types.ts"
 PY_PATH = ROOT / "upcode-harbor-cli" / "cli" / "generated_api_types.py"
 SELECTED_SCHEMAS = (
+    "MachineTag",
+    "MachineTagsUpdate",
     "BackupServerCreate",
     "BackupServerUpdate",
     "BackupJobCreate",

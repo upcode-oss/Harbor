@@ -30,6 +30,20 @@ class VM(BaseModel):
 
 ---
 
+## Machine tags
+
+VM inventory entries include `tags: [{"name": "Production", "color": "#22c55e"}]`.
+Send `{"tags": [...]}` to `PUT /vms/{name}/tags`; an empty list removes all tags.
+The endpoint requires VM write access and returns 404 for unknown machines. Tags
+can be edited while a VM is running. Up to 20 tags are supported per machine,
+with 1–80 characters of trimmed text and a six-digit hex color per tag. Duplicate
+text/color pairs are rejected.
+
+Tags persist in `machine-tags.json` under the Harbor configuration directory,
+independent of VM runtime state, and are removed when the VM is deleted through
+Harbor. Both list and grid views include an editor and a filter for a selected
+tag or machines without tags.
+
 ## Core Functions
 
 | Function | Description |
@@ -54,6 +68,7 @@ class VM(BaseModel):
 |---|---|---|
 | `GET` | `/vms` | All virtual machines |
 | `POST` | `/vms` | Create new VM |
+| `PUT` | `/vms/{name}/tags` | Replace a VM's colored text tags without stopping it |
 | `GET` | `/vms/{name}` | VM details |
 | `DELETE` | `/vms/{name}` | Delete VM |
 | `POST` | `/vms/{name}/start` | Start VM |

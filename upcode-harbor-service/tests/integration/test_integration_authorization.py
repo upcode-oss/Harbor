@@ -69,6 +69,10 @@ async def test_wrong_method_is_denied_before_router_dispatch(app, api_key_header
         ("read-only", {"admin:*"}, "POST", "/security/packages/upgrade"),
         ("admin", {"admin:read"}, "POST", "/security/packages/upgrade"),
         ("admin", {"containers:*"}, "POST", "/cluster/create"),
+        ("read-only", {"containers:*"}, "PUT", "/containers/tags?name=web&type=Docker"),
+        ("operator", {"vms:*"}, "PUT", "/containers/tags?name=web&type=Docker"),
+        ("read-only", {"vms:*"}, "PUT", "/vms/web/tags"),
+        ("operator", {"containers:*"}, "PUT", "/vms/web/tags"),
     ],
 )
 async def test_api_token_role_and_scope_denials_are_enforced(

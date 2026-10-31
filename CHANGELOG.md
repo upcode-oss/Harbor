@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Colored text tags for containers and virtual machines, with persistent storage, an editor in list and grid views, reusable tags, and filters for individual tags or untagged machines. Docker and Compose views share their tags.
+
 ## [0.7.0] - 2026-08-06
 
 > Full release notes: [releases/0.7.0.md](releases/0.7.0.md)

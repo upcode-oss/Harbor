@@ -2,6 +2,13 @@
 
 from typing import Any, Literal, NotRequired, TypedDict
 
+class MachineTag(TypedDict):
+    name: str
+    color: str
+
+class MachineTagsUpdate(TypedDict):
+    tags: list[MachineTag]
+
 class BackupServerCreate(TypedDict):
     name: str
     type: Literal['local', 'remote']
