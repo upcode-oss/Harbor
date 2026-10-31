@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Colored text tags for containers and virtual machines, with persistent storage, an editor in list and grid views, reusable tags, and filters for individual tags or untagged machines. Docker and Compose views share their tags.
 
+### Security
+- HTTP authentication now checks the ASGI routing path and cannot be skipped with an Upgrade header or manipulated Host header. CORS defaults to this server's explicit origins.
+- Console tickets are single-use, session-bound and scoped to a purpose and machine. VM consoles use the authenticated API transport instead of a public websockify listener; new VM displays bind to loopback. The host service console requires a Linux administrator.
+- Archive imports reject links, special files, traversal, duplicate paths and excessive sizes. VM names, ISO files and custom storage roots are validated before disk creation.
+- ISO downloads pin validated public IP addresses, recheck redirects and enforce size, timeout and concurrency limits. Uploaded SVG assets receive a sandboxed content policy, and build logs no longer record authentication headers.
+- SSH backups reject unknown host keys. The backup UI offers fingerprint inspection and explicit trust approval. The root helper validates data-only OpenVPN profiles and uses a fixed Certbot option allowlist.
+- Updated FastAPI, Starlette, Cryptography, Certifi, urllib3, Next.js and development dependencies; refreshed package audits report no known vulnerabilities.
+
 ## [0.7.0] - 2026-08-06
 
 > Full release notes: [releases/0.7.0.md](releases/0.7.0.md)
