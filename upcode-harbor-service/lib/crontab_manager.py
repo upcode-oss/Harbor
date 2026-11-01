@@ -4,10 +4,8 @@ Manages automatic scheduling of backup jobs in system crontab
 """
 
 import os
-import pwd
 import re
 import subprocess
-import sys
 import tempfile
 from typing import List, Optional
 import logging
@@ -89,18 +87,13 @@ class CrontabManager:
     
     def __init__(self):
         self.crontab_path = "/etc/cron.d/upcode-harbor"
-        self.python_executable = sys.executable
-        self.service_user = os.getenv("UPCODE_HARBOR_SERVICE_USER") or pwd.getpwuid(
-            os.geteuid()
-        ).pw_name
-        # Use dynamic path based on current script location
-        current_dir = os.path.dirname(os.path.abspath(__file__))
-        self.backup_script_path = os.path.abspath(
-            os.path.join(current_dir, "..", "handlers", "execute_backup.py")
-        )
-        self.replication_script_path = os.path.abspath(
-            os.path.join(current_dir, "..", "handlers", "execute_replication.py")
-        )
+        # Match the root-owned install-cron policy and follow the active release
+        # symlink. __file__ may resolve to a versioned release directory.
+        service_root = "/opt/upcode-harbor/current/upcode-harbor-service"
+        self.python_executable = f"{service_root}/venv/bin/python3"
+        self.service_user = "upcode-harbor"
+        self.backup_script_path = f"{service_root}/handlers/execute_backup.py"
+        self.replication_script_path = f"{service_root}/handlers/execute_replication.py"
     
     def read_crontab(self) -> List[str]:
         """Read current crontab content."""

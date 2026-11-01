@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 
 import pytest
 
@@ -22,9 +21,9 @@ def test_backup_and_replication_cron_use_service_user_venv_and_queue_scripts(
         "replica",
     )
 
-    assert f" upcode-harbor-service {sys.executable} " in backup
+    assert " upcode-harbor /opt/upcode-harbor/current/upcode-harbor-service/venv/bin/python3 " in backup
     assert "/handlers/execute_backup.py 7" in backup
-    assert f" upcode-harbor-service {sys.executable} " in replication
+    assert " upcode-harbor /opt/upcode-harbor/current/upcode-harbor-service/venv/bin/python3 " in replication
     assert "/handlers/execute_replication.py rule-id" in replication
 
 
