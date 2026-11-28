@@ -86,6 +86,27 @@ interface BackupInstance {
 }
 
 // Helper functions that use apiUrl at runtime, not at module load
+async function backupApiError(response: Response): Promise<Error> {
+  const body = await response.json().catch(() => null)
+  const detail = body?.detail
+  const message = typeof detail === 'string'
+    ? detail
+    : Array.isArray(detail)
+      ? detail.map((item: { msg?: string }) => item.msg).filter(Boolean).join('; ')
+      : ''
+  return new Error(message || `HTTP error! status: ${response.status}`)
+}
+
+async function testBackupServer(id: number): Promise<{ success: boolean; status: string }> {
+  const response = await fetch(apiUrl(`/backup/servers/${id}/test`), {
+    method: 'POST',
+    credentials: 'include',
+    headers: getAuthHeaders(),
+  })
+  if (!response.ok) throw await backupApiError(response)
+  return response.json()
+}
+
 async function fetchBackupServers(): Promise<BackupServer[]> {
   const response = await fetch(apiUrl('/backup/servers'), {
     method: 'GET',
@@ -95,7 +116,7 @@ async function fetchBackupServers(): Promise<BackupServer[]> {
       'Content-Type': 'application/json'
     }
   })
-  if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`)
+  if (!response.ok) throw await backupApiError(response)
   return response.json()
 }
 
@@ -109,7 +130,7 @@ async function createBackupServer(data: BackupServerCreate): Promise<BackupServe
     },
     body: JSON.stringify(data)
   })
-  if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`)
+  if (!response.ok) throw await backupApiError(response)
   return response.json()
 }
 
@@ -122,7 +143,7 @@ async function deleteBackupServer(id: number): Promise<void> {
       'Content-Type': 'application/json'
     }
   })
-  if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`)
+  if (!response.ok) throw await backupApiError(response)
 }
 
 async function fetchBackupJobs(): Promise<BackupJob[]> {
@@ -134,7 +155,7 @@ async function fetchBackupJobs(): Promise<BackupJob[]> {
       'Content-Type': 'application/json'
     }
   })
-  if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`)
+  if (!response.ok) throw await backupApiError(response)
   return response.json()
 }
 
@@ -148,7 +169,7 @@ async function createBackupJob(data: BackupJobCreate): Promise<BackupJob> {
     },
     body: JSON.stringify(data)
   })
-  if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`)
+  if (!response.ok) throw await backupApiError(response)
   return response.json()
 }
 
@@ -161,7 +182,7 @@ async function executeBackupJob(jobId: number): Promise<{ message: string }> {
       'Content-Type': 'application/json'
     }
   })
-  if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`)
+  if (!response.ok) throw await backupApiError(response)
   return response.json()
 }
 
@@ -174,7 +195,7 @@ async function fetchBackupJobProgress(jobId: number): Promise<BackupJobProgress>
       'Content-Type': 'application/json'
     }
   })
-  if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`)
+  if (!response.ok) throw await backupApiError(response)
   return response.json()
 }
 
@@ -187,7 +208,7 @@ async function deleteBackupJob(id: number): Promise<void> {
       'Content-Type': 'application/json'
     }
   })
-  if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`)
+  if (!response.ok) throw await backupApiError(response)
 }
 
 async function setBackupJobStatus(id: number, status: 'active' | 'paused'): Promise<void> {
@@ -197,7 +218,7 @@ async function setBackupJobStatus(id: number, status: 'active' | 'paused'): Prom
     headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify({ status })
   })
-  if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`)
+  if (!response.ok) throw await backupApiError(response)
 }
 
 async function fetchBackupInstances(): Promise<BackupInstance[]> {
@@ -205,7 +226,7 @@ async function fetchBackupInstances(): Promise<BackupInstance[]> {
     credentials: 'include',
     headers: getAuthHeaders()
   })
-  if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`)
+  if (!response.ok) throw await backupApiError(response)
   return response.json()
 }
 
@@ -228,7 +249,7 @@ async function verifyBackupInstance(id: number): Promise<void> {
     credentials: 'include',
     headers: getAuthHeaders()
   })
-  if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`)
+  if (!response.ok) throw await backupApiError(response)
 }
 
 async function deleteBackupInstance(id: number): Promise<void> {
@@ -237,7 +258,7 @@ async function deleteBackupInstance(id: number): Promise<void> {
     credentials: 'include',
     headers: getAuthHeaders()
   })
-  if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`)
+  if (!response.ok) throw await backupApiError(response)
 }
 
 async function fetchVMs(): Promise<{ name: string; id: string }[]> {
@@ -382,6 +403,26 @@ export default function BackupManagement() {
       console.error('Error fetching backup data:', err)
     } finally {
       setLoading(false)
+    }
+  }
+
+  const [testingServers, setTestingServers] = useState<number[]>([])
+
+  const handleTestServer = async (serverId: number) => {
+    setTestingServers((current) => [...current, serverId])
+    setError(null)
+    try {
+      const result = await testBackupServer(serverId)
+      setBackupServers((current) => current.map((server) =>
+        server.id === serverId ? { ...server, status: result.status } : server
+      ))
+      if (!result.success) {
+        setError('Connection test failed. Check the trusted SSH host key, credentials, port and destination write permissions.')
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Connection test failed')
+    } finally {
+      setTestingServers((current) => current.filter((id) => id !== serverId))
     }
   }
 
@@ -795,6 +836,15 @@ export default function BackupManagement() {
                     </TableCell>
                     <TableCell className="text-sm">{server.created}</TableCell>
                     <TableCell>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="mr-2"
+                        disabled={testingServers.includes(server.id)}
+                        onClick={() => handleTestServer(server.id)}
+                      >
+                        {testingServers.includes(server.id) ? 'Testing…' : 'Test connection'}
+                      </Button>
                       <Button 
                         variant="outline" 
                         size="sm"

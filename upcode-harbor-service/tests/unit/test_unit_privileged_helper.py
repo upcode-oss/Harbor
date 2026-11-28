@@ -193,3 +193,24 @@ def test_invalid_advanced_nginx_config_restores_previous_file(helper, monkeypatc
         helper.replace_nginx_config("example.com", str(staged))
 
     assert available.read_text() == "server { listen 80; }\n"
+
+
+def test_generated_schedules_pass_installed_cron_policy(helper, monkeypatch):
+    from lib.crontab_manager import CrontabManager
+    import lib.crontab_manager as cron_module
+
+    monkeypatch.setattr(
+        cron_module, "__file__",
+        "/opt/upcode-harbor/releases/0.7.0/upcode-harbor-service/lib/crontab_manager.py",
+    )
+    manager = CrontabManager()
+    data = (
+        manager.get_backup_job_cron_entry(7, "0 2 * * *", "nightly")
+        + manager.get_replication_job_cron_entry("rule-id", "30 2 * * *", "replica")
+    ).encode()
+    monkeypatch.setattr(helper, "_read_service_file", lambda *args: data)
+    writes = []
+    monkeypatch.setattr(helper, "_atomic_write", lambda *args: writes.append(args))
+
+    assert helper.install_cron("/unused/staged.crontab") == 0
+    assert writes == [(Path("/etc/cron.d/upcode-harbor"), data, 0o644)]
