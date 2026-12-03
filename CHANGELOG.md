@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Colored text tags for containers and virtual machines, with persistent storage, an editor in list and grid views, reusable tags, and filters for individual tags or untagged machines. Docker and Compose views share their tags.
 
 ### Security
+- Updated Next.js and its ESLint configuration to 16.4.5 for image optimization, response forwarding, cache isolation and Edge cookie fixes; updated the minimatch override to 11.0.8 for wildcard compilation and cache fixes, and cross-spawn to 7.1.2 for Windows command injection protection.
 - HTTP authentication now checks the ASGI routing path and cannot be skipped with an Upgrade header or manipulated Host header. CORS defaults to this server's explicit origins.
 - Console tickets are single-use, session-bound and scoped to a purpose and machine. VM consoles use the authenticated API transport instead of a public websockify listener; new VM displays bind to loopback. The host service console requires a Linux administrator.
 - Archive imports reject links, special files, traversal, duplicate paths and excessive sizes. VM names, ISO files and custom storage roots are validated before disk creation.
